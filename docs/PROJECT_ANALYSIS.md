@@ -6,6 +6,8 @@
 
 This document describes what the code is designed to store and do; it does not report actual production row counts or bucket usage. `PLAN.md` is useful historical context, but code references below were checked against the implementation.
 
+For the Report workflow developed after this review, see the [Report guide](REPORT.md) and [implementation plan](../plans/04-advanced-analytics-report-plan_2026-11-26.md).
+
 ## 1. Executive summary
 
 `fedlab` is an asynchronous AI-grading system for Moodle PDF submissions. It has a sound overall separation of concerns:

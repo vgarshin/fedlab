@@ -28,6 +28,13 @@ services:
       - ./alembic:/app/alembic
       - ./docs:/app/docs
       - ./config/settings.json:/app/config/settings.json:ro
+  report-worker:
+    environment:
+      FEDLAB_ENV: dev
+    volumes:
+      - ./api:/app/api:ro
+      - ./core:/app/core:ro
+      - ./worker:/app/worker:ro
   web:
     image: node:22-alpine
     working_dir: /web

@@ -1,7 +1,8 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import type { Me } from "../types";
 import { intro, pages, pagesTitle, roles, tips, workflow, type LL, type L } from "../manualData";
+import { reportManual, reportManualTitle } from "../reportManualData";
 
 // Two columns: English | Русский, one row per section so the same content lines up side by side.
 function Row({ title, en, ru }: { title?: L; en: React.ReactNode; ru: React.ReactNode }) {
@@ -25,6 +26,10 @@ export default function ManualPage({ me }: { me: Me }) {
   const isAdmin = me.role === "admin";
   const [asViewer, setAsViewer] = useState(false);       // admins can read what viewers see
   const view = isAdmin && !asViewer ? "admin" : "viewer";
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (view === "admin" && hash === "#report-manual") document.getElementById("report-manual")?.scrollIntoView();
+  }, [hash, view]);
   const shown = pages.filter((p) => view === "admin" || !p.adminOnly);
   const pick = (p: (typeof pages)[number]): LL => (view === "viewer" ? p.viewer ?? p.admin : p.admin);
 
@@ -40,6 +45,7 @@ export default function ManualPage({ me }: { me: Me }) {
       </div>
       <p className="muted">{view === "admin" ? "You are reading the administrator version." : "You are reading the viewer version."} / {view === "admin" ? "Вы читаете версию для администратора." : "Вы читаете версию для наблюдателя."}</p>
 
+      {view === "admin" && <p><a href="#report-manual">Report manual · Инструкция по вкладке Report</a></p>}
       <div className="man-head"><span>English</span><span>Русский</span></div>
 
       <Row title={intro.title} en={paras(intro.text.en)} ru={paras(intro.text.ru)} />
@@ -57,6 +63,18 @@ export default function ManualPage({ me }: { me: Me }) {
 
       <Row title={workflow.title}
         en={<ol>{workflow[view].map((s, i) => <li key={i}>{s.en}</li>)}</ol>} ru={<ol>{workflow[view].map((s, i) => <li key={i}>{s.ru}</li>)}</ol>} />
+      {view === "admin" && <section id="report-manual">
+        <Row title={reportManualTitle}
+          en={<><p>Report analyses the content and participation of an existing grading run. Analytics shows grading statistics.</p><Go to="/reports">Open Report</Go></>}
+          ru={<><p>Вкладка Report анализирует содержание работ и участие в выбранном запуске. Вкладка Analytics показывает статистику оценивания.</p><Go to="/reports">Открыть Report</Go></>} />
+        {reportManual.map(section => {
+          const content = (items: string[]) => section.ordered
+            ? <ol>{items.map(item => <li key={item}>{item}</li>)}</ol>
+            : paras(items);
+          return <Row key={section.title.en} title={section.title}
+            en={content(section.text.en)} ru={content(section.text.ru)} />;
+        })}
+      </section>}
       <Row title={tips.title} en={list(tips.en)} ru={list(tips.ru)} />
     </>
   );

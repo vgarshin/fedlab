@@ -30,3 +30,8 @@ The layout intentionally repeats the spring (`cosmos`) result bucket, with the r
 * **Manipulation hints** – `HIDDEN_TEXT`, `INJECTION_SUSPECTED` (stage 2, in *Warnings*) and `manipulation_suspected:slides […]` (stage 3, in *Flags*): the work contains text aimed at the grader. Hints for the jury only; they never change a grade and are not in the participant file. See `INJECTIONS.md`.
 * **Quality flags** – e.g. `forbidden_words:…` (the feedback still contains a word the lab forbids after one repair attempt), `sum_recomputed:a->b` (the model's arithmetic was wrong and was replaced by ours).
 * **Technical filter** – not a PDF / no author or team name / no text layer (and OCR off): total 0, no model call.
+
+
+## Report analytics downloads
+
+The **Report** tab provides Russian Excel and Word files for a selected report version. Both are rendered from the same saved snapshot and include participation and the full rankings. Word uses Arial at 10 pt for body and tables, 14 pt for section headings, and 16 pt for the title. Excel includes source-checked topic excerpts as plain text with wrapping and automatic row height. Geography sheets reflect the roster and glossary pinned to the selected snapshot. The grading exports listed above continue to serve the Moodle and jury workflows. See the [Report guide](REPORT.md) for the report metrics and denominators.

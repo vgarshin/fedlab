@@ -43,7 +43,7 @@ async def save(s: AsyncSession, prefix: str, values: dict, user_id: int | None) 
 
 async def resolve(s: AsyncSession, name: str, model_id: str) -> tuple[PromptVersion, ModelEntry]:
     """Latest PUBLISHED version of a prompt name + an enabled model. Raises ValueError with a fix hint."""
-    pv = (await s.execute(select(PromptVersion).where(PromptVersion.name == name, PromptVersion.status == "published")
+    pv = (await s.execute(select(PromptVersion).where(PromptVersion.name == name, PromptVersion.kind != "analytics", PromptVersion.status == "published")
                           .order_by(PromptVersion.version.desc()))).scalars().first()
     if pv is None:
         raise ValueError(f"No published prompt named '{name}'. Fix on the Settings page.")

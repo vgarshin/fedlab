@@ -61,3 +61,8 @@ The export is a pure function of stored artifacts: *Rebuild export* can be press
 4. Database rows — `llm_calls`, `stage_items`, `teams`, then the `runs` row (after it, the run disappears from the Runs list).
 
 **Never touched**: the shared answer cache `_cache/llm/` and `_cache/ocr/` (paid answers, reused by all runs), the `incoming/<batch>/` source batches (a batch used by another run must survive), and every other run's data. The deletion is audit-logged (`run_delete_start` / `run_delete_done`) and idempotent: if it fails midway (the run is marked `failed` with the reason), starting it again skips the already-empty prefixes. While the run is `deleting`, no new work can be queued on it, so no stage can recreate files after their prefix was wiped.
+
+
+## Report sources and snapshots
+
+Report uses the run’s existing PDFs and worksheet. Its preparation records source hashes. Table scans, recovery, roster and glossary versions, taxonomy and semantic jobs, and saved snapshots have separate PostgreSQL records. Participant roster imports retain run-scoped keyed identities and university affiliations. The dedicated Report queue reads grading inputs and writes Report job state. Saved extraction results, classification assignments, and topic decisions are checkpoints for retries. Report model responses are accounted for in the Report ledger. Grading’s shared response cache and grading ledger are separate. Report Excel and Word downloads are rendered from a saved snapshot at request time. See the [Report guide](REPORT.md).

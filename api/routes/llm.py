@@ -9,6 +9,7 @@ from api.deps import Admin, CurrentUser, Db, State
 from core import appsettings, keys, registry
 from core.db import AuditLog, ModelEntry, PromptVersion, Team
 from core.llm import BudgetExceeded, CallTag, Gateway, LLMError
+from core.report.llm_config import STAGES, model_id
 from core.stages import grading
 from core.storage import get_json
 
@@ -52,7 +53,7 @@ class PromptCreate(BaseModel):
 async def create_prompt(body: PromptCreate, admin: Admin, db: Db) -> dict:
     """Prompts are immutable once saved: an edit is a NEW version, so runs pinned to old versions stay reproducible."""
     existing = (await db.execute(select(PromptVersion).where(PromptVersion.name == body.name).limit(1))).scalar_one_or_none()
-    kind = existing.kind if existing else ("detect" if "detect" in body.name else "grade")
+    kind = existing.kind if existing else registry.SEED_KIND.get(body.name, "detect" if "detect" in body.name else "grade")
     v = await registry.next_version(db, body.name)
     p = PromptVersion(name=body.name, kind=kind, version=v, text=body.text, hash=registry.text_hash(body.text),
                       status="draft", note=body.note, created_by=admin.id)
@@ -85,7 +86,8 @@ class PlaygroundBody(BaseModel):
 async def playground_options(state: State, _: CurrentUser, db: Db) -> dict:
     """What the Playground may choose from. Open to viewers: names and sizes only, never prompt texts or prices."""
     eff = await appsettings.load(state.sessions, state.settings)
-    prompts = (await db.execute(select(PromptVersion).order_by(PromptVersion.name, PromptVersion.version.desc()))).scalars().all()
+    prompts = (await db.execute(select(PromptVersion).where(PromptVersion.kind != "analytics")
+                              .order_by(PromptVersion.name, PromptVersion.version.desc()))).scalars().all()
     models = (await db.execute(select(ModelEntry).where(ModelEntry.enabled).order_by(ModelEntry.id))).scalars().all()
     return {"prompts": [{"id": p.id, "name": p.name, "version": p.version, "status": p.status, "est_tokens": int(len(p.text) / 2.8)} for p in prompts],
             "models": [{"id": m.id, "label": m.label or m.id} for m in models],
@@ -97,7 +99,7 @@ async def playground_run(body: PlaygroundBody, state: State, _: CurrentUser, db:
     """Run ONE prompt on ONE work (stage 2 must be done). Nothing is saved as a result; the call is billed to the run
     and refused once the run's budget cap is reached. Open to viewers (so is every other read of results)."""
     p, m, team = await db.get(PromptVersion, body.prompt_id), await db.get(ModelEntry, body.model_id), await db.get(Team, body.team_id)
-    if p is None or m is None or not m.enabled or team is None or team.run_id != body.run_id:
+    if p is None or p.kind == "analytics" or m is None or not m.enabled or team is None or team.run_id != body.run_id:
         raise HTTPException(404, "Prompt, model or work not found")
     pages = await get_json(state.stores.data, keys.artifact(team.run_id, team.slug, "s2_pages.json"))
     metrics = await get_json(state.stores.data, keys.artifact(team.run_id, team.slug, "s2_metrics.json"))
@@ -150,3 +152,27 @@ async def patch_model(model_id: str, body: ModelPatch, admin: Admin, db: Db) -> 
     db.add(AuditLog(user_id=admin.id, action="model_patch", details={"id": model_id, **body.model_dump(exclude_none=True)}))
     await db.commit()
     return model_out(m)
+
+@router.get("/analytics-model-settings")
+async def analytics_model_settings(_: Admin, db: Db) -> list[dict]:
+    return [{"stage": stage, "label": label, "model_id": await model_id(db, stage),
+             "available_in_report": True}
+            for stage, label in STAGES.items()]
+
+
+class AnalyticsModelPatch(BaseModel):
+    model_id: str
+
+
+@router.put("/analytics-model-settings/{stage}")
+async def set_analytics_model(stage: str, body: AnalyticsModelPatch, admin: Admin, db: Db) -> dict:
+    if stage not in STAGES:
+        raise HTTPException(404, "Analytics step not found.")
+    model = await db.get(ModelEntry, body.model_id)
+    if model is None or not model.enabled or model.provider != "yandex":
+        raise HTTPException(422, "Choose an enabled Yandex model.")
+    await appsettings.save(db, "report.model", {stage: model.id}, admin.id)
+    db.add(AuditLog(user_id=admin.id, action="analytics_model_selected",
+                    details={"stage": stage, "model_id": model.id}))
+    await db.commit()
+    return {"model_id": model.id}

@@ -28,6 +28,10 @@ Deployed at **https://aigrade.tech** (VM `fedlab-01`, T1 Cloud S3 buckets
    aggregate JSONs, `jury_report.csv`, `run_report.json`. Re-runnable at any
    time.
 
+## Report analytics
+
+The administrator **Report** tab analyses participation by university and VTB office region and summarises the three case tables. Its five-stage full cycle defaults to a ₽1,000 cap and runs in the dedicated Report worker. It supports taxonomy review, semantic classification, and source-checked topics for unmatched rows. Excel and Word are generated from saved report versions. See the [Report guide](docs/REPORT.md) and **Manual → Report manual** in the app.
+
 ## Architecture
 
 ```
@@ -38,7 +42,7 @@ nginx (80/443, static React build) ──► FastAPI (api/) ──► PostgreSQL
                                                                   ──► Yandex OCR (optional)
 ```
 
-Docker Compose services: `nginx`, `api`, `worker`, `web` (build stage), `postgres`,
+Docker Compose services: `nginx`, `api`, `worker`, `report-worker`, `web` (build stage), `postgres`,
 `redis`; prod overrides add certbot/TLS. Secrets via compose secrets
 (`config/secrets.json`, never in git or images).
 
@@ -57,10 +61,10 @@ evicted from the cache so retries re-ask the model.
 | `worker/` | arq jobs: ingest, stages, run-all, export, run deletion |
 | `web/` | React 18 + TypeScript + Vite UI (see `web/README.md` — a first-React guide) |
 | `prompts/` | Versioned LLM prompts, exported from the prompt store |
-| `alembic/` | Migrations 0001–0005 (api and worker migrate at start under a lock) |
+| `alembic/` | Database migrations (api and worker migrate at start under a lock) |
 | `tests/` | Automated tests (run in Docker, see commands) |
 | `deploy/` | Server bootstrap, deploy script, nginx/certbot, secrets prep |
-| `docs/` | `STORAGE.md` (buckets, batches), `RESULTS.md` (export files), `API.md` (integrations), `PROJECT_ANALYSIS.md` (deep static review), `INJECTIONS.md` + `_RU` (manipulation hardening), `PARTIALLY_READABLE_RU.md` |
+| `docs/` | `REPORT.md` (Report analytics), `STORAGE.md` (buckets, batches), `RESULTS.md` (export files), `API.md` (integrations), `PROJECT_ANALYSIS.md` (deep static review), `INJECTIONS.md` + `_RU` (manipulation hardening), `PARTIALLY_READABLE_RU.md` |
 | `plans/` | Source requirements plan (`03-federal-lab-autumn-2026-plan.md`) |
 | `scripts/` | E2E dev script, Playwright screenshot tooling |
 

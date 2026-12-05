@@ -6,6 +6,7 @@ a Yandex account that an admin has not added gets "no access".
 from __future__ import annotations
 
 import secrets as pysecrets
+from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
@@ -32,6 +33,8 @@ def _set_session(resp, state: State, user_id: int) -> None:
 
 @router.get("/login")
 async def login(state: State) -> RedirectResponse:
+    if state.settings.env == "dev":
+        return RedirectResponse("/?error=local_login")
     nonce = pysecrets.token_urlsafe(24)
     q = urlencode({
         "response_type": "code", "client_id": state.secrets.require("yandex_oauth", "client_id"),
@@ -42,6 +45,11 @@ async def login(state: State) -> RedirectResponse:
     resp.set_cookie(STATE_COOKIE, state.signer("oauth-state").dumps(nonce), max_age=600, httponly=True,
                     secure=state.settings.env != "dev", samesite="lax", path="/api/auth")
     return resp
+
+
+@router.get("/method")
+async def login_method(state: State) -> dict:
+    return {"method": "local" if state.settings.env == "dev" else "yandex"}
 
 
 @router.get("/callback")
@@ -92,7 +100,7 @@ async def callback(request: Request, state: State, db: Db, code: str = ""):
 
 
 @router.get("/dev-login")
-async def dev_login(state: State, db: Db, email: str):
+async def dev_login(state: State, db: Db, email: str, return_to: Literal["/", "/reports"] = "/"):
     """Only when settings.env == 'dev'. Never reachable in production."""
     if state.settings.env != "dev":
         raise HTTPException(404)
@@ -101,7 +109,7 @@ async def dev_login(state: State, db: Db, email: str):
         user = User(email=email.lower(), role="admin", login="dev", name="Dev User")
         db.add(user)
         await db.commit()
-    resp = RedirectResponse("/")
+    resp = RedirectResponse(return_to)
     _set_session(resp, state, user.id)
     return resp
 

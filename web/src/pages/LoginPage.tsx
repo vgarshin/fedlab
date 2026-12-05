@@ -1,8 +1,13 @@
 import Brand from "../components/Brand";
 import ThemeSwitch from "../components/ThemeSwitch";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../api";
 
 export default function LoginPage() {
   const denied = new URLSearchParams(window.location.search).get("error") === "no_access";
+  const login = useQuery({
+    queryKey: ["login-method"], queryFn: () => api.get<{ method: "local" | "yandex" }>("/api/auth/method"),
+  });
   return (
     <main className="login-page">
       <section className="login-hero">
@@ -17,11 +22,22 @@ export default function LoginPage() {
         <ThemeSwitch />
         <div className="login-card">
           <h2 style={{ marginTop: 0, fontSize: "1.6rem" }}>Sign in</h2>
-          <p className="muted">Use your Yandex ID. Access is granted by an administrator.</p>
-          {denied && <p className="error">This Yandex account has no access. Ask an admin to add your e-mail.</p>}
-          {/* A normal link, not fetch(): the browser must leave our site and go to Yandex's login page. */}
-          <a className="btn primary big" href="/api/auth/login">Sign in with Yandex ID</a>
-          <p className="small muted" style={{ marginBottom: 0 }}>No access yet? Ask an admin to add your e-mail.</p>
+          {login.isPending && <p className="muted">Checking sign-in options…</p>}
+          {login.isError && <p className="error" role="alert">Cannot load sign-in options. Reload this page to try again.</p>}
+          {login.data?.method === "local" && <form method="get" action="/api/auth/dev-login">
+            <p className="muted">Sign in to this local Fedlab instance with your local account email.</p>
+            <label htmlFor="local-login-email">Email</label>
+            <input id="local-login-email" name="email" type="email" autoComplete="email" required
+              style={{ display: "block", width: "100%", margin: ".4rem 0 1rem" }} />
+            <input type="hidden" name="return_to" value={window.location.pathname === "/reports" ? "/reports" : "/"} />
+            <button className="btn primary big">Sign in locally</button>
+          </form>}
+          {login.data?.method === "yandex" && <>
+            <p className="muted">Use your Yandex ID. Access is granted by an administrator.</p>
+            {denied && <p className="error">This Yandex account has no access. Ask an admin to add your e-mail.</p>}
+            <a className="btn primary big" href="/api/auth/login">Sign in with Yandex ID</a>
+            <p className="small muted" style={{ marginBottom: 0 }}>No access yet? Ask an admin to add your e-mail.</p>
+          </>}
         </div>
       </section>
     </main>

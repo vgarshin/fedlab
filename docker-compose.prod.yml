@@ -8,6 +8,8 @@ services:
     logging: *logging
   worker:
     logging: *logging
+  report-worker:
+    logging: *logging
   postgres:
     logging: *logging
   redis:

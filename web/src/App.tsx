@@ -12,6 +12,7 @@ import PromptsPage from "./pages/PromptsPage";
 import ModelsPage from "./pages/ModelsPage";
 import SettingsPage from "./pages/SettingsPage";
 import AnalyticsPage from "./pages/AnalyticsPage";
+import ReportPage from "./pages/ReportPage";
 import PlaygroundPage from "./pages/PlaygroundPage";
 import ApiPage from "./pages/ApiPage";
 import ManualPage from "./pages/ManualPage";
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="/runs/:runId" element={<RunPage me={me.data} />} />
         <Route path="/runs/:runId/teams/:teamId" element={<TeamPage />} />
         <Route path="/analytics" element={<AnalyticsPage />} />
+        <Route path="/reports" element={me.data.role === "admin" ? <ReportPage /> : <Navigate to="/" />} />
         <Route path="/prompts" element={me.data.role === "admin" ? <PromptsPage me={me.data} /> : <Navigate to="/" />} />
         <Route path="/models" element={me.data.role === "admin" ? <ModelsPage me={me.data} /> : <Navigate to="/" />} />
         <Route path="/playground" element={<PlaygroundPage />} />

@@ -29,6 +29,10 @@ explain the React idea it uses.
 
 You never "update the screen" by hand — you change data/state and the screen follows.
 
+## Report and Manual
+
+`/reports` is the administrator Report workspace. The bilingual `/manual#report-manual` section follows the existing administrator/viewer switch. Report instructions live in [`src/reportManualData.ts`](src/reportManualData.ts) and are rendered by [`ManualPage.tsx`](src/pages/ManualPage.tsx). Update the English and Russian instructions together when Report labels or semantics change. The repository [Report guide](../docs/REPORT.md) covers the same workflow. The [Report handoff](../docs/REPORT_HANDOFF_2026-12-03.md#ui-and-menu-refactor-handoff) records the current menu, entry points, production baseline, and UI test checklist.
+
 ## Commands (no Node on the host; everything runs in Docker)
 
 ```bash

@@ -11,7 +11,7 @@ RUN if [ "$INSTALL_DEV" = "true" ]; then pip install --no-cache-dir -r requireme
 COPY core ./core
 COPY api ./api
 COPY worker ./worker
-COPY prompts ./prompts
+COPY --chown=1000:1000 prompts ./prompts
 COPY docs ./docs
 COPY alembic ./alembic
 COPY alembic.ini ./alembic.ini

@@ -29,6 +29,10 @@ services:
     <<: *app
     command: ["arq", "worker.main.WorkerSettings"]
 
+  report-worker:
+    <<: *app
+    command: ["arq", "worker.reports.ReportWorkerSettings"]
+
   postgres:
     image: postgres:16-alpine
     environment:

@@ -18,7 +18,7 @@ export default function Layout({ me, children }: { me: Me; children: ReactNode }
     window.location.assign("/");
   }
   const items: [string, string, boolean][] = [
-    ["/", "Runs", true], ["/analytics", "Analytics", true], ["/playground", "Playground", true], ["/prompts", "Prompts", admin],
+    ["/", "Runs", true], ["/analytics", "Analytics", true], ["/reports", "Report", admin], ["/playground", "Playground", true], ["/prompts", "Prompts", admin],
     ["/models", "Models", admin], ["/integrations", "Integrations", admin], ["/settings", "Settings", admin], ["/users", "Users", admin], ["/developers", "API", admin], ["/manual", "Manual", true],
   ];
   return (

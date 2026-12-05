@@ -9,10 +9,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core.config import Settings
 from core.db import ModelEntry, PromptVersion
+from core.report.llm_config import STAGES
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 # file stem -> (prompt name, kind). Files are named <name>_v<N>.md; they seed version N once.
-SEED_KIND = {"grade_long": "grade", "grade_short": "grade", "ai_detect": "detect"}
+SEED_KIND = {"grade_long": "grade", "grade_short": "grade", "ai_detect": "detect", **dict.fromkeys(STAGES, "analytics")}
 
 
 def text_hash(text: str) -> str:

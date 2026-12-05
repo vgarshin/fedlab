@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import Switch from "../components/Switch";
+import ReportSettings from "../components/ReportSettings";
+import ReportRosters from "../components/ReportRosters";
 import type { CacheInfo, ModelRow, SettingsData } from "../types";
 
 // One page for everything that is "global": which model/prompt each stage uses, whether AI detection runs,
@@ -84,6 +86,9 @@ export default function SettingsPage() {
       </div>
 
       </div>
+
+      <ReportSettings />
+      <ReportRosters />
 
       <div className="card danger">
         <h3>⚠ Danger zone · clear cache</h3>

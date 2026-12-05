@@ -376,3 +376,46 @@ async def test_reference_lists_endpoints_with_roles(tmp_path):
         assert ops[("POST", "/api/meta/keys")]["x-role"].startswith("admin (browser")
         assert ops[("GET", "/api/health")]["x-role"] == "public"
         assert ops[("GET", "/api/playground/options")]["x-role"] == "viewer"
+
+
+async def test_local_login_uses_local_session_and_returns_to_reports(client):
+    assert (await client.get("/api/auth/method")).json() == {"method": "local"}
+    oauth = await client.get("/api/auth/login")
+    assert oauth.headers["location"] == "/?error=local_login"
+    signed_in = await client.get("/api/auth/dev-login", params={"email": "admin@example.com", "return_to": "/reports"})
+    assert signed_in.headers["location"] == "/reports"
+    assert (await client.get("/api/auth/me")).json()["role"] == "admin"
+    invalid = await client.get("/api/auth/dev-login", params={"email": "admin@example.com", "return_to": "//other.test"})
+    assert invalid.status_code == 422
+
+
+async def test_report_roster_preview_save_and_run_scoped_activation(tmp_path):
+    import csv
+    import io
+
+    from core.report.participants import QUESTIONNAIRE_FIELDS
+
+    client, _ = await seeded_client(tmp_path)
+    async with client:
+        await login(client)
+        run_id = (await client.post("/api/runs", json={"name": "roster"}, headers=H)).json()["id"]
+        other_id = (await client.post("/api/runs", json={"name": "other"}, headers=H)).json()["id"]
+        path = f"/api/settings/report-rosters/{run_id}"
+        upload = io.StringIO()
+        writer = csv.writer(upload)
+        writer.writerow(QUESTIONNAIRE_FIELDS)
+        writer.writerow(["student@example.test", "Group", "University", "", ""])
+        files = {"questionnaire": ("roster.csv", upload.getvalue().encode())}
+        result = await client.post(path, files=files, headers=H)
+        assert result.status_code == 200, result.text
+        assert result.json() == {"participants": 1, "with_university": 1, "multiple_labels": 0}
+        assert (await client.get(path)).json() == {"active_id": None, "versions": []}
+        saved = await client.post(path, files=files, data={"preview": "false", "name": "First"}, headers=H)
+        assert saved.status_code == 200
+        version = saved.json()
+        assert "student@example.test" not in saved.text and "payload" not in version
+        assert (await client.put(f"/api/settings/report-rosters/{other_id}/{version['id']}/activate",
+                                 headers=H)).status_code == 404
+        assert (await client.put(f"{path}/{version['id']}/activate", headers=H)).status_code == 200
+        assert (await client.get(path)).json() == {"active_id": version["id"], "versions": [version]}
+        assert (await client.get(f"/api/settings/report-rosters/{other_id}")).json()["active_id"] is None

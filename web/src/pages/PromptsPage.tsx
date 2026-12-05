@@ -41,7 +41,10 @@ export default function PromptsPage({ me }: { me: Me }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["prompts"] }); qc.invalidateQueries({ queryKey: ["prompt", selId] }); },
   });
 
-  const names = [...new Set(prompts.data?.map((p) => p.name))];
+  const groups = [
+    { label: "Grading and AI detection", analytics: false },
+    { label: "Analytics", analytics: true },
+  ];
   const prev = prompts.data?.filter((p) => p.name === sel.data?.name && p.version < (sel.data?.version ?? 0))[0];
   const prevText = useQuery({ queryKey: ["prompt", prev?.id], queryFn: () => api.get<PromptRow>(`/api/prompts/${prev!.id}`), enabled: !!prev && showDiff });
 
@@ -51,16 +54,24 @@ export default function PromptsPage({ me }: { me: Me }) {
       <p className="muted">Prompts are versioned and immutable: editing saves a NEW version (draft). Runs pin the exact version they use, so old results stay reproducible.</p>
       <div className="split" style={{ gridTemplateColumns: "1fr 2fr" }}>
         <div>
-          {names.map((n) => (
+          {groups.map(group => {
+            const groupPrompts = (prompts.data ?? []).filter(p => (p.kind === "analytics") === group.analytics);
+            return <section key={group.label}>
+              <h2>{group.label}</h2>
+              {group.analytics && <p className="muted small">New Report jobs use the latest published version for each step.</p>}
+          {[...new Set(groupPrompts.map(p => p.name))].map(n => (
             <div className="card" key={n}>
               <strong>{n}</strong>
-              {prompts.data?.filter((p) => p.name === n).map((p) => (
-                <div key={p.id}><button className="link" onClick={() => { setSelId(p.id); setText(null); setShowDiff(false); }}
+              {groupPrompts.filter(p => p.name === n).map((p) => (
+                <div key={p.id}><button className="link" onClick={() => { setSelId(p.id); setText(null); setNote(""); setShowDiff(false); }}
                   style={{ fontWeight: p.id === selId ? 700 : 400 }}>v{p.version}</button>{" "}
                   <span className={`badge ${p.status === "published" ? "done" : ""}`}>{p.status}</span>{" "}
                   <span className="muted small">{p.chars} chars · ~{p.est_tokens} tok · {p.note}</span></div>
               ))}
             </div>))}
+            </section>;
+          })}
+          {prompts.isError && <p role="alert" className="error">{prompts.error.message}</p>}
         </div>
         <div>
           {sel.data && (
@@ -84,7 +95,8 @@ export default function PromptsPage({ me }: { me: Me }) {
               ) : showDiff && prevText.data ? (
                 <pre className="diff">{diffLines(prevText.data.text ?? "", sel.data.text ?? "").filter((l, i, a) => l.t !== " " || a.slice(Math.max(0, i - 2), i + 3).some((n) => n.t !== " ")).map((l, i) => <div key={i} className={`d${l.t === "+" ? "add" : l.t === "-" ? "del" : "ctx"}`}>{l.t} {l.s}</div>)}</pre>
               ) : <pre className="prompt-view">{sel.data.text}</pre>}
-              <p className="muted small">To test this prompt on a work, open the <Link to="/playground">Playground</Link>.</p>
+              {sel.data.kind !== "analytics" && <p className="muted small">To test this prompt on a work, open the <Link to="/playground">Playground</Link>.</p>}
+              {publish.error && <p role="alert" className="error">{publish.error.message}</p>}
             </>
           )}
         </div>

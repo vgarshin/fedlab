@@ -51,6 +51,100 @@ class Run(Base):
     last_export: Mapped[dict | None] = mapped_column(JSON)          # summary of the latest stage-5 export
 
 
+class ReportSnapshot(Base):
+    __tablename__ = "report_snapshots"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    source_run_id: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(160))
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportPreparation(Base):
+    __tablename__ = "report_preparations"
+    source_run_id: Mapped[int] = mapped_column(primary_key=True)
+    execution_id: Mapped[str] = mapped_column(String(32), unique=True)
+    status: Mapped[str] = mapped_column(String(16))
+    phase: Mapped[str] = mapped_column(String(24))
+    manifest: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportTableScan(Base):
+    __tablename__ = "report_table_scans"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    source_run_id: Mapped[int] = mapped_column(Integer)
+    source: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16))
+    error: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportTableScanWork(Base):
+    __tablename__ = "report_table_scan_works"
+    scan_id: Mapped[str] = mapped_column(ForeignKey("report_table_scans.id", ondelete="CASCADE"), primary_key=True)
+    team_id: Mapped[int] = mapped_column(primary_key=True)
+    outcome: Mapped[str] = mapped_column(String(24))
+    candidate_rows: Mapped[int] = mapped_column(Integer)
+    candidate_slides: Mapped[int] = mapped_column(Integer)
+    evidence: Mapped[dict | None] = mapped_column(JSON)
+
+
+class ReportRecovery(Base):
+    __tablename__ = "report_recoveries"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    scan_id: Mapped[str] = mapped_column(ForeignKey("report_table_scans.id", ondelete="CASCADE"), index=True)
+    team_id: Mapped[int] = mapped_column(Integer)
+    slide: Mapped[int] = mapped_column(Integer)
+    table_number: Mapped[int] = mapped_column(Integer)
+    input_hash: Mapped[str] = mapped_column(String(32))
+    model_config: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(16))
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportPipeline(Base):
+    __tablename__ = "report_pipelines"
+    source_run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(32), unique=True)
+    status: Mapped[str] = mapped_column(String(16))
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    progress: Mapped[dict] = mapped_column(JSON)
+
+
+class ReportRecoveryBatch(Base):
+    __tablename__ = "report_recovery_batches"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    scan_id: Mapped[str] = mapped_column(ForeignKey("report_table_scans.id", ondelete="CASCADE"), index=True)
+    cap_rub: Mapped[float] = mapped_column()
+    reservations: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportTaxonomyJob(Base):
+    __tablename__ = "report_taxonomy_jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    scan_id: Mapped[str] = mapped_column(ForeignKey("report_table_scans.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    progress: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportSemanticJob(Base):
+    __tablename__ = "report_semantic_jobs"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    scan_id: Mapped[str] = mapped_column(ForeignKey("report_table_scans.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    progress: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Team(Base):
     __tablename__ = "teams"
     __table_args__ = (UniqueConstraint("run_id", "slug"),)
@@ -94,6 +188,26 @@ class StageItem(Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class ReportGlossary(Base):
+    __tablename__ = "report_glossaries"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportRoster(Base):
+    __tablename__ = "report_rosters"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    counts: Mapped[dict] = mapped_column(JSON)
+    payload: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class AppSetting(Base):
@@ -162,7 +276,7 @@ class PromptVersion(Base):
     __table_args__ = (UniqueConstraint("name", "version"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(64), index=True)            # grade_long | grade_short | ai_detect
-    kind: Mapped[str] = mapped_column(String(16), default="grade")       # grade | detect
+    kind: Mapped[str] = mapped_column(String(16), default="grade")       # grade | detect | analytics
     version: Mapped[int] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text)
     hash: Mapped[str] = mapped_column(String(16))

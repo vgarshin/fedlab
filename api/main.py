@@ -12,7 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from api.deps import AppState, presented_key
-from api.routes import analytics, apidocs, auth, batches, llm, runs, settings as settings_routes, users
+from api.routes import analytics, apidocs, auth, batches, llm, reports, runs, settings as settings_routes, users
 from core.config import get_secrets, get_settings
 from core import registry
 from core import migrate
@@ -56,6 +56,6 @@ def create_app(state: AppState | None = None) -> FastAPI:
     async def health() -> dict:
         return {"ok": True}
 
-    for r in (auth.router, runs.router, users.router, llm.router, settings_routes.router, analytics.router, apidocs.router, batches.router):
+    for r in (auth.router, runs.router, users.router, llm.router, settings_routes.router, analytics.router, apidocs.router, batches.router, reports.router):
         app.include_router(r)
     return app
