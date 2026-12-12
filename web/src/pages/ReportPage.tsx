@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { parseReportParticipation, parseReportSnapshot, type ReportSnapshot } from "../reportSnapshot";
 
@@ -1007,7 +1007,7 @@ function RowMatchCoverage({ coverage }: { coverage: NonNullable<ReportSnapshot["
   </table></div>;
 
   const { works, overall } = coverage;
-  return <section className="card" aria-labelledby="report-coverage-title">
+  return <section id="report-coverage" className="card" aria-labelledby="report-coverage-title">
     <h2 id="report-coverage-title">КПЭ охвата</h2>
     <dl className="report-topic-stats">
       {works && <>
@@ -1028,13 +1028,16 @@ function RowMatchCoverage({ coverage }: { coverage: NonNullable<ReportSnapshot["
   </section>;
 }
 
-export default function ReportPage({ admin, runId, live, reports }: {
+export default function ReportPage({ admin, runId, live, reports, layoutLoading }: {
   admin: boolean;
   runId: number | undefined;
   live: boolean;
   reports: UseQueryResult<SavedSnapshot[]>;
+  layoutLoading: boolean;
 }) {
   const [selectedMetric, setSelectedMetric] = useState("");
+  const { hash, key } = useLocation();
+  const scrolledLocation = useRef<string>();
   const savedId = reports.data?.find(report => report.source_run_id === runId)?.id;
   const report = useQuery({
     queryKey: ["report-snapshot", savedId, admin], enabled: Boolean(savedId),
@@ -1043,6 +1046,16 @@ export default function ReportPage({ admin, runId, live, reports }: {
     )),
   });
   const snapshot = report.data;
+  const loadingAnchor = layoutLoading || reports.isLoading || report.isLoading;
+  useEffect(() => {
+    if (loadingAnchor || scrolledLocation.current === key || (hash !== "#report" && hash !== "#report-coverage")) return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById(hash.slice(1)) ?? document.getElementById("report");
+      target?.scrollIntoView();
+      scrolledLocation.current = key;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [hash, key, loadingAnchor]);
   const metric = snapshot?.metrics.find(item => item.path === selectedMetric) ?? snapshot?.metrics[0];
   const showMechanisms = metric?.rows.some(row => row.workCount !== undefined);
   const showExamples = metric?.rows.some(row => row.exampleCount !== undefined);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
@@ -27,9 +27,7 @@ function TopTable({ title, rows, runId }: { title: string; rows: TopRow[]; runId
 
 export default function AnalyticsPage({ admin }: { admin: boolean }) {
   const [selectedRunId, setSelectedRunId] = useState<number>();
-  const { hash, key, search } = useLocation();
-  const reportSection = useRef<HTMLElement>(null);
-  const scrolledLocation = useRef<string>();
+  const { search } = useLocation();
   const localAdmin = admin && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
   const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.get<Run[]>("/api/runs") });
   const reports = useQuery({
@@ -63,14 +61,7 @@ export default function AnalyticsPage({ admin }: { admin: boolean }) {
   const d = live ? analytics.data : undefined;
   const waitingForRuns = runs.isLoading || (localAdmin && !liveRuns.length && (reports.isLoading || localSnapshots.isLoading));
 
-  // The statistics can shift the report after the initial fragment navigation.
   const loading = waitingForRuns || analytics.isLoading;
-  useEffect(() => {
-    if (hash === "#report" && !loading && scrolledLocation.current !== key) {
-      reportSection.current?.scrollIntoView();
-      scrolledLocation.current = key;
-    }
-  }, [hash, key, loading]);
 
   return (
     <>
@@ -116,8 +107,8 @@ export default function AnalyticsPage({ admin }: { admin: boolean }) {
           </>
         )}
       </section>
-      <section className="page-section" id="report" ref={reportSection}>
-        <ReportPage key={runId} admin={admin} runId={runId} live={live} reports={displayReports} />
+      <section className="page-section" id="report">
+        <ReportPage key={runId} admin={admin} runId={runId} live={live} reports={displayReports} layoutLoading={loading} />
       </section>
     </>
   );

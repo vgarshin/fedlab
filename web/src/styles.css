@@ -38,7 +38,7 @@ h1 { font-size:1.9rem; line-height:1.15; margin:.3rem 0 .5rem; font-weight:800; 
 .page { max-width:var(--maxw); margin:0 auto; padding:1.2rem 1.5rem 3rem; }
 
 /* Sections within a single tab */
-.page-section[id] { scroll-margin-top: 5rem; }
+.page-section[id], #report-coverage { scroll-margin-top: 5rem; }
 .page-section + .page-section { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
 
 /* surfaces */
@@ -146,7 +146,7 @@ table.runs td:first-child { color:var(--muted); width:5rem; } table.runs td a { 
   .topbar { flex-wrap:wrap; gap:.4rem .8rem; } .topbar .spacer { display:none; } .topbar .who { display:none; }
   .topbar nav { order:5; width:100%; overflow-x:auto; flex-wrap:nowrap; padding-bottom:.2rem; } .topbar nav a { white-space:nowrap; }
   .topbar .theme { margin-left:auto; }
-  .page-section[id] { scroll-margin-top: 7rem; }
+  .page-section[id], #report-coverage { scroll-margin-top: 7rem; }
   .page { padding:.8rem .8rem 3rem; min-width:0; }
   .tscroll > table.stack { min-width:0; } table.stack thead { display:none; } table.stack tr { display:block; padding:.5rem 0; border-bottom:1px solid var(--line); }
   table.stack td { display:block; border:0; padding:.15rem .8rem; } table.stack td:first-child { font-weight:700; } table.stack td:nth-child(2)::before { content:"Score: "; color:var(--muted); font-weight:400; }

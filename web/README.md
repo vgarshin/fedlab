@@ -31,7 +31,7 @@ You never "update the screen" by hand — you change data/state and the screen f
 
 ## Report and Manual
 
-`/analytics#report` opens Report below grading statistics and selects the latest completed full-cohort report for the active run. `/analytics?run=12#report` selects Run 12. Viewers can read and download aggregate results. Administrators have pipeline controls, evidence and the aligned diagnostic counters. `/reports` redirects to Analytics. The bilingual `/manual#report-manual` uses instructions from [`src/reportManualData.ts`](src/reportManualData.ts). Keep both translations in sync when changing Report terminology or calculations. [Report guide](../docs/REPORT.md) · [Run 12 handover](../docs/REPORT_FINALIZATION_2026-12-13.md)
+`/analytics#report` opens Report below grading statistics and selects the latest completed full-cohort report for the active run. `/analytics?run=12#report-coverage` selects Run 12 and opens its coverage KPIs. Viewers can read and download aggregate results. Administrators have pipeline controls, evidence and diagnostic counters. `/reports` redirects to Analytics. The bilingual `/manual#report-manual` uses instructions from [`src/reportManualData.ts`](src/reportManualData.ts). Keep both translations in sync when changing Report terminology or calculations. [Report guide](../docs/REPORT.md) · [Run 12 handover](../docs/REPORT_FINALIZATION_2026-12-13.md)
 
 ## Commands (no Node on the host; everything runs in Docker)
 
