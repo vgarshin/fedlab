@@ -1,9 +1,8 @@
-import { Fragment, useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../api";
 import { parseReportParticipation, parseReportSnapshot, type ReportSnapshot } from "../reportSnapshot";
-import type { Run } from "../types";
 
 function StageProgress({ label, done, total }: { label: string; done?: number; total?: number }) {
   return <progress className="report-stage-progress" aria-label={label}
@@ -30,7 +29,7 @@ const pipelineErrors: Record<string, string> = {
   worksheet_missing: "Для анализа нужна ведомость Moodle.",
   scan_failed: "Нет успешно обработанных работ.",
   interrupted: "Извлечение было прервано. Продолжение использует уже проверенные работы.",
-  settings_missing: "Проверьте модели и опубликованные промпты аналитики.",
+  settings_missing: "Проверьте модель и опубликованные промпты аналитики.",
   no_categories: "Не удалось получить категории для классификации.",
   invalid_response: "Ответ модели не прошёл проверку. Проверьте этап ниже.",
   "Increase the pipeline budget": "Увеличьте общий лимит, чтобы продолжить.",
@@ -46,11 +45,10 @@ type PipelineProgress = {
   done: number | null;
   total: number | null;
   skipped: number | null;
-  snapshot_id: string | null;
   error: string | null;
 };
 
-function WholePipeline({ runId, onSaved }: { runId: number; onSaved: (id: string) => void }) {
+function WholePipeline({ runId }: { runId: number }) {
   const client = useQueryClient();
   const url = `/api/reports/runs/${runId}/pipeline`;
   const queryKey = ["report-pipeline", runId];
@@ -90,9 +88,9 @@ function WholePipeline({ runId, onSaved }: { runId: number; onSaved: (id: string
       </li>)}
     </ol>
     <div className="row">
-      <label>Общий лимит, ₽ <input type="number" min="1" max="1000" step="1" value={running ? progress.cap_rub : limit}
+      <label>Общий лимит, ₽ <input type="number" min="1" max="1500" step="1" value={running ? progress.cap_rub : limit}
         disabled={running || run.isPending} onChange={event => setCap(event.currentTarget.value)} /></label>
-      <button className="btn primary" disabled={running || run.isPending || current.isLoading || !(Number(limit) >= 1 && Number(limit) <= 1000)}
+      <button className="btn primary" disabled={running || run.isPending || current.isLoading || !(Number(limit) >= 1 && Number(limit) <= 1500)}
         onClick={() => run.mutate(false)}>Запустить полный цикл</button>
       {progress?.status === "failed" && <button className="btn" disabled={run.isPending}
         onClick={() => run.mutate(true)}>Продолжить полный цикл</button>}
@@ -103,7 +101,6 @@ function WholePipeline({ runId, onSaved }: { runId: number; onSaved: (id: string
       {running && <StageProgress label={pipelineStages[progress.step]} done={(progress.done ?? 0) +
         (progress.step === "recover" ? progress.skipped ?? 0 : 0)} total={progress.total ?? undefined} />}
       {progress.skipped != null && <p className="muted small">Автоматическое восстановление · Пропущено кандидатов: {progress.skipped}.</p>}
-      {progress.snapshot_id && <button className="btn" onClick={() => onSaved(progress.snapshot_id!)}>Открыть готовый отчёт</button>}
     </>}
     {error && <p className="error" role="alert">{pipelineErrors[error] ?? "Полный цикл остановлен. Проверьте состояние текущего этапа ниже."}</p>}
   </section>;
@@ -195,7 +192,7 @@ function ParticipationTable({ title, name, rows, geography = false }: {
   </details>;
 }
 
-type SavedSnapshot = { id: string; name: string; source_run_id: number };
+export type SavedSnapshot = { id: string; name: string; source_run_id: number };
 
 type SourcePreparation = {
   pilot_team_ids?: number[] | null;
@@ -245,7 +242,7 @@ type RecoveryResult = Omit<RecoveryOption, "team_name"> & {
 
 const recoveryKey = ({ team_id, slide, table }: Omit<RecoveryOption, "team_name">) => `${team_id}:${slide}:${table}`;
 const recoveryErrors: Record<string, string> = {
-  "Report model is unavailable": "Выберите доступную модель аналитики на вкладке Models.",
+  "Report model is unavailable": "Выберите доступную модель аналитики в Settings → Models → Analytics.",
   "Report prompt is unavailable": "Опубликуйте промпт восстановления таблиц на вкладке Prompts.",
   candidate_missing: "Слайд больше не доступен для восстановления.",
   source_changed: "Исходные данные изменились. Подготовьте данные заново.",
@@ -369,6 +366,9 @@ function RecoveryPanel({ runId, executionId }: { runId: number; executionId: str
   };
   const error = start.error?.message ?? preview.error?.message;
   const batch = latest.data;
+  const remaining = options.data && results.data
+    ? options.data.filter(option => !byScope.has(recoveryKey(option))).length
+    : undefined;
   const title = (option: Omit<RecoveryOption, "team_name">, name?: string) =>
     `${name ?? `Команда №${option.team_id}`} · Слайд ${option.slide} · Таблица ${option.table}`;
 
@@ -377,56 +377,6 @@ function RecoveryPanel({ runId, executionId }: { runId: number; executionId: str
     <p className="muted small">Извлечение уже проверило все подходящие презентации в выбранном наборе. Восстановление дополняет его там, где найдена сложная или неполная таблица. Проверенные строки попадут в следующий черновик или отчёт.</p>
     <p>Для автоматического выбора нажмите <a href="#report-whole-pipeline">«Запустить полный цикл»</a>.
       Fedlab выберет кандидатов в пределах бюджета и покажет число пропущенных в блоке «Полный цикл анализа».</p>
-    <details>
-      <summary>Ручной выбор слайдов</summary>
-    <p className="muted small">Выберите до 20 сочетаний слайда и таблицы. Проверьте обезличенный текст и подтвердите один пакет платных запросов в Yandex.</p>
-    {(options.isError || results.isError || latest.isError) && <p className="error">Не удалось загрузить список слайдов или результаты.</p>}
-    {options.isLoading && <p role="status">Загрузка кандидатов…</p>}
-    {options.isSuccess && !options.data.length && <p className="muted">Сложные таблицы автоматически не обнаружены.</p>}
-    {Boolean(options.data?.length) && <>
-      <div className="tscroll"><table>
-        <thead><tr><th>Выбор</th><th>Кандидат</th><th>Результат</th></tr></thead>
-        <tbody>{options.data?.map(option => {
-          const key = recoveryKey(option);
-          const checked = picked.includes(key);
-          const result = byScope.get(key);
-          return <tr key={key}>
-            <td><input type="checkbox" aria-label={title(option, option.team_name)} checked={checked}
-              disabled={busy || results.isLoading || Boolean(result) || (!checked && picked.length >= 20)}
-              onChange={() => {
-                setPicked(previous => checked ? previous.filter(id => id !== key) : [...previous, key]);
-                preview.reset();
-                start.reset();
-              }} /></td>
-            <td>{title(option, option.team_name)}</td>
-            <td>{result ? recoveryStatus[result.status] : "Ожидает выбора"}
-              {result?.status === "complete" && ` · Принято строк: ${result.accepted_rows}`}
-              {result && <RecoveredRows result={result} />}
-              {result?.error && <div className="small error">{recoveryErrors[result.error] ?? "Ошибка восстановления."}</div>}
-            </td>
-          </tr>;
-        })}</tbody>
-      </table></div>
-      <button className="btn" disabled={busy || !selected.length} onClick={() => preview.mutate(selected)}>
-        {preview.isPending ? "Подготовка текста…" : `Проверить текст · ${selected.length}`}
-      </button>
-    </>}
-    {preview.isPending && <StageProgress label="Подготовка обезличенных фрагментов" />}
-    {error && <p className="error" role="alert">{errors[error] ?? "Не удалось выполнить операцию восстановления."}</p>}
-    {preview.data && <>
-      {preview.data.map(({ option, value }) => <details key={recoveryKey(option)} open={preview.data.length === 1}>
-        <summary>{title(option, option.team_name)} · {value.model_id} · Промпт версии {value.prompt_version}</summary>
-        <pre>{value.text.replaceAll("␞", "────────")}</pre>
-      </details>)}
-      <p>Оценка резерва для пакета: {number.format(reservation)} ₽</p>
-      <div className="row">
-        <label>Лимит пакета, ₽ <input type="number" min="0.01" max="100" step="0.01" value={cap}
-          disabled={busy} onChange={event => setCap(event.currentTarget.value)} /></label>
-        <button className="btn primary" disabled={busy || !(Number(cap) > 0 && Number(cap) <= 100 && Number(cap) >= reservation)}
-          onClick={() => start.mutate(undefined)}>Подтвердить пакет и отправить в Yandex</button>
-      </div>
-    </>}
-    </details>
     {batch && <div>
       <h3>Последний пакет восстановления</h3>
       <StageProgress label="Пакет восстановления" done={batch.entries.filter(entry => terminalRecovery(entry.status)).length} total={batch.entries.length} />
@@ -434,18 +384,71 @@ function RecoveryPanel({ runId, executionId }: { runId: number; executionId: str
         Израсходовано или зарезервировано {number.format(batch.accounted_rub)} ₽ из {number.format(batch.cap_rub)} ₽</p>
       <p>Проверенных строк: {batch.entries.reduce((total, entry) => total + entry.accepted_rows, 0)} ·
         Отклонено строк: {batch.entries.reduce((total, entry) => total + (entry.rejected_rows ?? 0), 0)}</p>
-      <ul>{batch.entries.map(entry => <li key={entry.id}>
-        {title(entry, options.data?.find(option => recoveryKey(option) === recoveryKey(entry))?.team_name)}
-        {" · "}{recoveryStatus[entry.status]} · Принято строк: {entry.accepted_rows}
-        {entry.rejected_rows != null && ` · Отклонено: ${entry.rejected_rows}`}
-        {entry.reused ? " · Использована существующая задача" :
-          entry.cost_rub != null ? ` · ${number.format(entry.cost_rub)} ₽` : ""}
-        <RecoveredRows result={entry} />
-        {entry.error && <p className="error">{recoveryErrors[entry.error] ?? "Ошибка восстановления."}</p>}
-      </li>)}</ul>
-      {batch.entries.some(entry => entry.status === "queued") && <button className="btn"
-        disabled={busy} onClick={() => start.mutate(batch.id)}>Повторить отправку пакета в очередь</button>}
     </div>}
+    <details>
+      <summary>Сложные случаи{remaining === undefined ? "" : ` · ожидают выбора: ${number.format(remaining)}`}</summary>
+      <p className="muted small">Выберите до 20 сочетаний слайда и таблицы. Проверьте обезличенный текст и подтвердите один пакет платных запросов в Yandex.</p>
+      {(options.isError || results.isError || latest.isError) && <p className="error">Не удалось загрузить список слайдов или результаты.</p>}
+      {options.isLoading && <p role="status">Загрузка кандидатов…</p>}
+      {options.isSuccess && !options.data.length && <p className="muted">Сложные таблицы автоматически не обнаружены.</p>}
+      {Boolean(options.data?.length) && <>
+        <div className="tscroll"><table>
+          <thead><tr><th>Выбор</th><th>Кандидат</th><th>Результат</th></tr></thead>
+          <tbody>{options.data?.map(option => {
+            const key = recoveryKey(option);
+            const checked = picked.includes(key);
+            const result = byScope.get(key);
+            return <tr key={key}>
+              <td><input type="checkbox" aria-label={title(option, option.team_name)} checked={checked}
+                disabled={busy || results.isLoading || Boolean(result) || (!checked && picked.length >= 20)}
+                onChange={() => {
+                  setPicked(previous => checked ? previous.filter(id => id !== key) : [...previous, key]);
+                  preview.reset();
+                  start.reset();
+                }} /></td>
+              <td>{title(option, option.team_name)}</td>
+              <td>{result ? recoveryStatus[result.status] : "Ожидает выбора"}
+                {result?.status === "complete" && ` · Принято строк: ${result.accepted_rows}`}
+                {result && <RecoveredRows result={result} />}
+                {result?.error && <div className="small error">{recoveryErrors[result.error] ?? "Ошибка восстановления."}</div>}
+              </td>
+            </tr>;
+          })}</tbody>
+        </table></div>
+        <button className="btn" disabled={busy || !selected.length} onClick={() => preview.mutate(selected)}>
+          {preview.isPending ? "Подготовка текста…" : `Проверить текст · ${selected.length}`}
+        </button>
+      </>}
+      {preview.isPending && <StageProgress label="Подготовка обезличенных фрагментов" />}
+      {error && <p className="error" role="alert">{errors[error] ?? "Не удалось выполнить операцию восстановления."}</p>}
+      {preview.data && <>
+        {preview.data.map(({ option, value }) => <details key={recoveryKey(option)} open={preview.data.length === 1}>
+          <summary>{title(option, option.team_name)} · {value.model_id} · Промпт версии {value.prompt_version}</summary>
+          <pre>{value.text.replaceAll("␞", "────────")}</pre>
+        </details>)}
+        <p>Оценка резерва для пакета: {number.format(reservation)} ₽</p>
+        <div className="row">
+          <label>Лимит пакета, ₽ <input type="number" min="0.01" max="100" step="0.01" value={cap}
+            disabled={busy} onChange={event => setCap(event.currentTarget.value)} /></label>
+          <button className="btn primary" disabled={busy || !(Number(cap) > 0 && Number(cap) <= 100 && Number(cap) >= reservation)}
+            onClick={() => start.mutate(undefined)}>Подтвердить пакет и отправить в Yandex</button>
+        </div>
+      </>}
+      {batch && <>
+        <h3>Слайды последнего пакета</h3>
+        <ul>{batch.entries.map(entry => <li key={entry.id}>
+          {title(entry, options.data?.find(option => recoveryKey(option) === recoveryKey(entry))?.team_name)}
+          {" · "}{recoveryStatus[entry.status]} · Принято строк: {entry.accepted_rows}
+          {entry.rejected_rows != null && ` · Отклонено: ${entry.rejected_rows}`}
+          {entry.reused ? " · Использована существующая задача" :
+            entry.cost_rub != null ? ` · ${number.format(entry.cost_rub)} ₽` : ""}
+          <RecoveredRows result={entry} />
+          {entry.error && <p className="error">{recoveryErrors[entry.error] ?? "Ошибка восстановления."}</p>}
+        </li>)}</ul>
+        {batch.entries.some(entry => entry.status === "queued") && <button className="btn"
+          disabled={busy} onClick={() => start.mutate(batch.id)}>Повторить отправку пакета в очередь</button>}
+      </>}
+    </details>
   </section>;
 }
 
@@ -493,7 +496,7 @@ const taxonomyErrors: Record<string, string> = {
   ...draftErrors,
   "Taxonomy requires a pinned worksheet": "Для обезличивания нужна ведомость Moodle. Повторите подготовку данных.",
   "No usable taxonomy evidence": "Нет подходящих строк для подбора категорий.",
-  "Report model is unavailable": "Проверьте модель аналитики на вкладке Models.",
+  "Report model is unavailable": "Проверьте модель аналитики в Settings → Models → Analytics.",
   "Report prompt is unavailable": "Опубликуйте промпт аналитики на вкладке Prompts.",
   budget_limit: "Лимита недостаточно для следующего запроса.",
   input_too_large: "Размер запроса превысил допустимый предел.",
@@ -660,11 +663,14 @@ function TaxonomyPanel({ runId }: { runId: number }) {
       {job.status === "failed" && ["interrupted", "provider_error", "invalid_response"].includes(job.error ?? "") &&
         <button className="btn" disabled={retry.isPending} onClick={() => retry.mutate(job.id)}>Повторить незавершённый этап</button>}
       {(job.status === "complete" || job.status === "approved") &&
-        <CategoryEditor key={job.id} job={job} url={url} approving={approve.isPending}
-          onApprove={() => approve.mutate(job.id)} onSaved={result => {
-          setSelectedVersion("");
-          client.setQueryData(key, result);
-        }} />}
+        <details className="report-category-list" key={job.id}>
+          <summary>Категории · {number.format(job.categories.length)}</summary>
+          <CategoryEditor job={job} url={url} approving={approve.isPending}
+            onApprove={() => approve.mutate(job.id)} onSaved={result => {
+              setSelectedVersion("");
+              client.setQueryData(key, result);
+            }} />
+        </details>}
     </>}
   </section>
     <SemanticPanel runId={runId} taxonomyId={job?.status === "approved" ? job.id : undefined} />
@@ -708,7 +714,7 @@ function SemanticPanel({ runId, taxonomyId }: { runId: number; taxonomyId?: stri
   });
   const active = job?.status === "queued" || job?.status === "running";
   const retryable = job?.status === "failed" && ["interrupted", "provider_error", "invalid_response", "budget_limit"].includes(job.error ?? "");
-  const validCap = Number(cap) > 0 && Number(cap) <= 1000;
+  const validCap = Number(cap) > 0 && Number(cap) <= 1500;
   const retryCap = job?.error === "budget_limit" ? Number(cap) > job.cap_rub : Number(cap) >= (job?.cap_rub ?? 0);
   const errors: Record<string, string> = { ...taxonomyErrors, "Increase the semantic budget": "Увеличьте лимит задачи.",
     "Approve the taxonomy first": "Утвердите категории для текущего набора данных." };
@@ -718,7 +724,7 @@ function SemanticPanel({ runId, taxonomyId }: { runId: number; taxonomyId?: stri
     <p className="muted small">Платные запросы в Yandex применяют утверждённые категории и определяют темы несопоставленных строк. Готовый отчёт сохраняется отдельной версией.</p>
     {!taxonomyId && !job && <p className="muted">Утвердите категории, чтобы начать классификацию.</p>}
     {(taxonomyId || retryable) && <div className="row">
-      <label>Лимит классификации, ₽ <input type="number" min="0.01" max="1000" step="0.01" value={cap}
+      <label>Лимит классификации, ₽ <input type="number" min="0.01" max="1500" step="0.01" value={cap}
         disabled={active || submit.isPending} onChange={event => setCap(event.currentTarget.value)} /></label>
       {taxonomyId && !retryable && <button className="btn primary" disabled={!validCap || active || submit.isPending || latest.isLoading}
         onClick={() => submit.mutate(undefined)}>Запустить классификацию</button>}
@@ -924,21 +930,29 @@ function topicBranchStats(entries: TopicEntry[]) {
   return `Строк: ${counts.rows} · Случаев: ${entries.length}${known}`;
 }
 
-function UnstructuredTopics({ entries, works }: { entries: TopicEntry[]; works: number }) {
-  const counts = topicCounts(entries);
-  const workRatio = counts.missingSources
-    ? counts.works ? `Не менее ${counts.works} из ${works}` : "Не определено"
-    : `${counts.works} из ${works}`;
+function diagnosticRatio({ value, total }: { value: number; total: number | null }) {
+  return total && value <= total
+    ? `${percent.format(value / total)} · ${number.format(value)} из ${number.format(total)}`
+    : number.format(value);
+}
+
+function UnstructuredTopics({ entries, coverage }: {
+  entries: TopicEntry[]; coverage: NonNullable<ReportSnapshot["unresolvedCoverage"]>;
+}) {
+  const workRatio = coverage.missingSourceRows
+    ? coverage.works.value ? `Не менее ${diagnosticRatio(coverage.works)}` : "Не определено"
+    : diagnosticRatio(coverage.works);
   return <section className="card" aria-labelledby="report-unstructured-title">
-    <h2 id="report-unstructured-title">Неструктурированные темы</h2>
+    <h2 id="report-unstructured-title">Несопоставленные показатели</h2>
     <dl className="report-topic-stats">
-      <div><dt>Работы с темами вне структуры</dt><dd>{workRatio}</dd></div>
-      <div><dt>Строки вне структуры</dt><dd>{counts.rows}</dd></div>
-      <div><dt>Несоответствия по показателям</dt><dd>{entries.length}</dd></div>
-      <div><dt>Несоответствия с предложенной темой</dt><dd>{entries.filter(entry => entry.topics.length > 0).length}</dd></div>
+      <div><dt>Работы хотя бы с одним несопоставлением</dt><dd>{workRatio}</dd></div>
+      <div><dt>Строки хотя бы с одним несопоставлением</dt><dd>{diagnosticRatio(coverage.rows)}</dd></div>
+      <div><dt>Несопоставленные пары «строка × показатель»</dt><dd>{diagnosticRatio(coverage.pairs)}</dd></div>
+      <div><dt>Несопоставленные пары с предложенной темой</dt><dd>{diagnosticRatio(coverage.pairsWithTopics)}</dd></div>
+      <div><dt>Строки с предложенной темой</dt><dd>{diagnosticRatio(coverage.rowsWithTopics)}</dd></div>
     </dl>
-    <p className="muted small">Одна строка может остаться несопоставленной по нескольким показателям. В итогах работы и строки считаются без повторов. Предложенные темы не входят в рейтинги и доли.</p>
-    {counts.missingSources > 0 && <p className="muted small">Для {counts.missingSources} строк в сохранённой версии отсутствует связь с работой.</p>}
+    <p className="muted small">Доли работ и строк рассчитаны от их общего числа. Доли пар рассчитаны от числа проверяемых показателей по всем строкам. Строка может учитываться в нескольких парах. Предложенные темы не входят в рейтинги и доли категорий.</p>
+    {coverage.missingSourceRows > 0 && <p className="muted small">Для {coverage.missingSourceRows} строк в сохранённой версии отсутствует связь с работой.</p>}
     <div className="report-topic-tree">
       {[...groupTopics(entries, "group")].map(([group, groupEntries]) => <details key={group}>
         <summary><strong>{groupEntries[0].groupLabel}</strong> · {topicBranchStats(groupEntries)}</summary>
@@ -959,35 +973,69 @@ function UnstructuredTopics({ entries, works }: { entries: TopicEntry[]; works: 
   </section>;
 }
 
-export default function ReportPage() {
-  const [selectedRun, setSelectedRun] = useState<number>();
-  const [selectedVersion, setSelectedVersion] = useState("");
+function EvidenceCoverage({ coverage }: { coverage: NonNullable<ReportSnapshot["evidenceCoverage"]> }) {
+  return <section className="card">
+    <h2>Охват исходных таблиц</h2>
+    <div className="tscroll"><table>
+      <thead><tr><th>Таблица</th><th>Всего работ</th><th>Работ со строками</th><th>Без проверенных строк</th>
+        <th>Нечитаемых</th><th>С ошибкой разбора</th><th>Строк в рейтингах</th><th>Исключено</th><th>Восстановлено</th></tr></thead>
+      <tbody>{coverage.tables.map(table => <tr key={table.key}><th scope="row">{table.name}</th>
+        <td>{table.total}</td><td>{table.withRows}</td><td>{table.withoutRows}</td>
+        <td>{table.unreadable}</td><td>{table.invalid}</td><td>{table.rows}</td><td>{table.excluded}</td><td>{table.restored}</td></tr>)}</tbody>
+    </table></div>
+    <p>Кандидатов на дополнительный разбор: {coverage.deferred} (сочетания работы, слайда и таблицы).</p>
+    <details>
+      <summary>Пустые и скрытые исходные поля</summary>
+      <p className="muted small">Строки с такими полями входят в знаменатели рейтингов.</p>
+      <div className="tscroll"><table>
+        <thead><tr><th>Таблица</th><th>Исходное поле</th><th>Строк</th><th>Пустых</th><th>Скрытых</th></tr></thead>
+        <tbody>{coverage.tables.flatMap(table => table.fields.map(field => <tr key={`${table.key}/${field.field}`}>
+          <td>{table.name}</td><th scope="row">{field.name}</th><td>{table.rows}</td>
+          <td>{field.missing}</td><td>{field.protected}</td></tr>))}</tbody>
+      </table></div>
+    </details>
+  </section>;
+}
+
+function RowMatchCoverage({ coverage }: { coverage: NonNullable<ReportSnapshot["rowMatchCoverage"]> }) {
+  const groupTable = (heading: string, rows: typeof coverage.tables) => <div className="tscroll"><table>
+    <thead><tr><th scope="col">{heading}</th><th scope="col">Всего строк</th>
+      <th scope="col">Сопоставлены хотя бы раз</th><th scope="col">Без совпадений</th><th scope="col">Охват</th></tr></thead>
+    <tbody>{rows.map(row => <tr key={row.key}><th scope="row">{row.name}</th>
+      <td>{number.format(row.rows)}</td><td>{number.format(row.matched)}</td><td>{number.format(row.unmatched)}</td>
+      <td>{row.rows ? percent.format(row.matched / row.rows) : "—"}</td></tr>)}</tbody>
+  </table></div>;
+
+  return <section className="card">
+    <h2>Минимальный охват строк</h2>
+    <p>Строка засчитывается один раз, если есть совпадение хотя бы по одному основному показателю.
+      Например, в сравнении банков достаточно определить тип продукта, проблему или причину.</p>
+    {groupTable("Таблица", [coverage.overall, ...coverage.tables])}
+    {coverage.byBank.length > 0 && <details>
+      <summary>Охват строк по банкам</summary>
+      {groupTable("Банк", coverage.byBank)}
+    </details>}
+  </section>;
+}
+
+export default function ReportPage({ admin, runId, live, reports }: {
+  admin: boolean;
+  runId: number | undefined;
+  live: boolean;
+  reports: UseQueryResult<SavedSnapshot[]>;
+}) {
   const [selectedMetric, setSelectedMetric] = useState("");
-  const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.get<Run[]>("/api/runs") });
-  const reports = useQuery({
-    queryKey: ["report-snapshots"], queryFn: () => api.get<SavedSnapshot[]>("/api/reports/snapshots"),
-  });
-  const liveRuns = runs.data ?? [];
-  const liveIds = new Set(liveRuns.map(run => run.id));
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
-  // The local environment can display a read-only pilot saved from a different Fedlab instance.
-  const archived = new Map<number, SavedSnapshot>();
-  if (local) for (const report of reports.data ?? []) {
-    if (!liveIds.has(report.source_run_id) && !archived.has(report.source_run_id))
-      archived.set(report.source_run_id, report);
-  }
-  const runId = selectedRun ?? [...(reports.data ?? [])]
-    .find(report => liveIds.has(report.source_run_id) || archived.has(report.source_run_id))?.source_run_id
-    ?? liveRuns[0]?.id;
-  const versions = reports.data?.filter(report => report.source_run_id === runId) ?? [];
-  const saved = versions.find(report => report.id === selectedVersion) ?? versions[0];
-  const savedId = saved?.id;
+  const savedId = reports.data?.find(report => report.source_run_id === runId)?.id;
   const report = useQuery({
-    queryKey: ["report-snapshot", savedId], enabled: Boolean(savedId),
-    queryFn: async () => parseReportSnapshot(await api.get<unknown>(`/api/reports/snapshots/${encodeURIComponent(savedId!)}`)),
+    queryKey: ["report-snapshot", savedId, admin], enabled: Boolean(savedId),
+    queryFn: async () => parseReportSnapshot(await api.get<unknown>(
+      `/api/reports/snapshots/${encodeURIComponent(savedId!)}?include_row_coverage=true`,
+    )),
   });
   const snapshot = report.data;
   const metric = snapshot?.metrics.find(item => item.path === selectedMetric) ?? snapshot?.metrics[0];
+  const showMechanisms = metric?.rows.some(row => row.workCount !== undefined);
+  const showExamples = metric?.rows.some(row => row.exampleCount !== undefined);
   const tiles: [string, number][] = snapshot ? [
     ["Команды", snapshot.teams], ["Работы", snapshot.works], ["Участники", snapshot.students],
     ["Участники с регионом РОО/БГ", snapshot.studentsWithRegion],
@@ -995,61 +1043,51 @@ export default function ReportPage() {
   return <section className="report-page" lang="ru">
     <div className="row">
       <h1>Аналитический отчёт</h1>
-      <Link to="/manual#report-manual">Инструкция по отчёту</Link>
+      {admin && <Link to="/manual#report-manual">Инструкция по отчёту</Link>}
     </div>
-    <div className="card">
-      <div className="row">
-        <label htmlFor="report-run">Проверка</label>
-        <select id="report-run" value={runId ?? ""} disabled={runs.isLoading || reports.isLoading}
-          onChange={event => { setSelectedRun(Number(event.currentTarget.value)); setSelectedMetric(""); setSelectedVersion(""); }}>
-          {runId === undefined && <option value="">{runs.isLoading ? "Загрузка проверок…" : "Нет доступных проверок"}</option>}
-          {liveRuns.map(run => <option key={run.id} value={run.id}>№{run.id} · {run.name}</option>)}
-          {archived.size > 0 && <optgroup label="Архивные отчёты локальной среды">
-            {[...archived].map(([id, item]) => <option key={id} value={id}>№{id} · {item.name}</option>)}
-          </optgroup>}
-        </select>
-      </div>
-      {versions.length > 1 && <div className="row report-version-row">
-        <label htmlFor="report-version">Версия отчёта</label>
-        <select id="report-version" value={savedId} onChange={event => {
-          setSelectedVersion(event.currentTarget.value);
-          setSelectedMetric("");
-        }}>
-          {versions.map(version => <option key={version.id} value={version.id}>
-            {version.name} · {version.id.slice(0, 8)}
-          </option>)}
-        </select>
-      </div>}
-      {(runs.isError || reports.isError) && <p className="error" role="alert">Не удалось загрузить проверки и отчёты.</p>}
+    {(reports.isLoading || reports.isError || report.isLoading || report.isError ||
+      (reports.isSuccess && !savedId)) && <div className="card">
+      {reports.isLoading && <p className="muted" role="status">Загрузка списка отчётов…</p>}
+      {reports.isError && <p className="error" role="alert">Не удалось загрузить список отчётов.</p>}
       {report.isLoading && <p className="muted" role="status">Загрузка отчёта…</p>}
       {report.isError && <p className="error" role="alert">Не удалось открыть отчёт.</p>}
-      {runId !== undefined && reports.isSuccess && !savedId &&
-        <p className="muted">Для этой проверки пока нет готового отчёта.</p>}
-    </div>
-    {runId !== undefined && liveIds.has(runId) && <Fragment key={runId}>
-      <WholePipeline runId={runId} onSaved={id => { setSelectedVersion(id); setSelectedMetric(""); }} />
-      <PreparationPanel runId={runId} />
-    </Fragment>}
-    {snapshot && <>
-      <p className="muted">Проверка №{snapshot.runId} · {snapshot.semantic ? "Отчёт с классификацией по смыслу" : snapshot.exactAliasesOnly ? "Черновик отчёта" :
-        snapshot.draft ? "Пилотный отчёт" : "Сохранённый отчёт"} · {snapshot.snapshotId}</p>
-      {snapshot.pilotWorks && <p className="muted small">Пилотная выборка · Работ: {snapshot.pilotWorks}</p>}
-      {snapshot.exactAliasesOnly && <p className="muted small">Черновая классификация по точным соответствиям. Остальные формулировки остаются несопоставленными.</p>}
-      {snapshot.rosterVersion && <p className="muted small">Версия реестра участников: {snapshot.rosterVersion}</p>}
-      {snapshot.glossaryVersion && <p className="muted small">Версия справочника вузов и офисов: {snapshot.glossaryVersion}</p>}
-      {snapshot.rosterWithoutWorksheet && <p className="muted small">Реестр подключён, но в ведомости Moodle нет данных для сопоставления с командами.</p>}
-      {snapshot.hasWorksheet && snapshot.students === 0 &&
-        <p className="muted small">Ведомость Moodle не связала участников с командами выбранной проверки.</p>}
-      {savedId && <div className="row">
+      {reports.isSuccess && !savedId &&
+        <p className="muted">{runId === undefined ? "Нет готовых отчётов." : "Для этой проверки пока нет готового отчёта."}</p>}
+    </div>}
+    {snapshot?.rowMatchCoverage && <RowMatchCoverage coverage={snapshot.rowMatchCoverage} />}
+    {admin && live && runId !== undefined && <WholePipeline key={`pipeline-${runId}`} runId={runId} />}
+    {snapshot && savedId && <section className="card">
+      <div className="row">
+        <h3>Готовый отчёт</h3>
         <a className="btn" href={`/api/reports/snapshots/${encodeURIComponent(savedId)}/download/xlsx`}>Скачать Excel</a>
         <a className="btn" href={`/api/reports/snapshots/${encodeURIComponent(savedId)}/download/docx`}>Скачать Word</a>
-      </div>}
+      </div>
+      {admin && <details className="report-snapshot-details">
+        <summary>Сведения о версии отчёта</summary>
+        <dl>
+          <dt>Проверка</dt><dd>№{snapshot.runId}</dd>
+          <dt>Тип отчёта</dt>
+          <dd>{snapshot.semantic ? "Отчёт с классификацией по смыслу" : snapshot.exactAliasesOnly ? "Черновик отчёта" :
+            snapshot.draft ? "Пилотный отчёт" : "Сохранённый отчёт"}</dd>
+          <dt>Идентификатор отчёта</dt><dd><code>{snapshot.snapshotId}</code></dd>
+          {snapshot.pilotWorks > 0 && <><dt>Работ в пилотной выборке</dt><dd>{snapshot.pilotWorks}</dd></>}
+          {snapshot.rosterVersion && <><dt>Версия реестра участников</dt><dd><code>{snapshot.rosterVersion}</code></dd></>}
+          {snapshot.glossaryVersion && <><dt>Версия справочника вузов и офисов</dt><dd><code>{snapshot.glossaryVersion}</code></dd></>}
+        </dl>
+        {snapshot.exactAliasesOnly && <p className="muted small">Черновая классификация по точным соответствиям. Остальные формулировки остаются несопоставленными.</p>}
+      </details>}
+    </section>}
+    {admin && live && runId !== undefined && <PreparationPanel key={`preparation-${runId}`} runId={runId} />}
+    {snapshot && <>
       <div className="tiles">
         {tiles.map(([label, value]) =>
           <div className="tile" key={label}><div className="tile-label">{label}</div><div className="tile-value">{number.format(value)}</div></div>)}
       </div>
       <h2>Участие</h2>
-      {(snapshot.noUniversityRoster || snapshot.noOfficeGlossary) && <div className="card">
+      {admin && snapshot.rosterWithoutWorksheet && <p className="muted small">Реестр подключён, но в ведомости Moodle нет данных для сопоставления с командами.</p>}
+      {admin && snapshot.hasWorksheet && snapshot.students === 0 &&
+        <p className="muted small">Ведомость Moodle не связала участников с командами выбранной проверки.</p>}
+      {admin && (snapshot.noUniversityRoster || snapshot.noOfficeGlossary) && <div className="card">
         {snapshot.noUniversityRoster && <p>Для этого отчёта нет сведений о вузах. Подключите реестр участников к проверке.</p>}
         <p>Для разбивки по регионам и округам нужны сведения о вузах и активный справочник офисов РОО/БГ.</p>
         <p>Настройте источники и сформируйте новую версию отчёта. <Link to="/settings">Настройки</Link></p>
@@ -1058,6 +1096,7 @@ export default function ReportPage() {
       <ParticipationTable title="Вузы" name="Вуз" rows={snapshot.universities} />
       <ParticipationTable title="Регионы офисов ВТБ" name="Регион" rows={snapshot.regions} geography />
       <ParticipationTable title="Федеральные округа" name="Федеральный округ" rows={snapshot.districts} geography />
+      {snapshot.evidenceCoverage && <EvidenceCoverage coverage={snapshot.evidenceCoverage} />}
       <section className="card">
         <h2>Результаты анализа таблиц</h2>
         {tableSections.map(section => <section key={section.id}>
@@ -1075,7 +1114,7 @@ export default function ReportPage() {
           <p className="muted small">Список составлен по проверенным строкам отчёта и зависит от охвата по банкам.</p>
           <div className="tscroll"><table>
             <thead><tr><th scope="col">Банк</th><th scope="col">Всего строк</th>
-              <th scope="col">Несопоставленные строки</th><th scope="col">Категории</th></tr></thead>
+              <th scope="col">Без категории проблемы</th><th scope="col">Категории</th></tr></thead>
             <tbody>{snapshot.bankExclusivity.map(bank => <tr key={bank.bank}>
               <th scope="row">{bank.bank}</th><td>{bank.rows}</td><td>{bank.unresolved}</td>
               <td>{bank.categories.join(", ") || "—"}</td>
@@ -1088,19 +1127,32 @@ export default function ReportPage() {
           </select>
         </div>
         {metric && <>
-          <p>Всего строк в группе: {metric.denominator} · Несопоставленных: {metric.unresolved}</p>
+          <p>Всего строк в группе: {metric.denominator} · Без совпадения по этому показателю: {metric.unresolved}</p>
           <p className="muted small">Доля — число строк с категорией среди всех строк группы, включая несопоставленные. При нескольких категориях на строку сумма долей может превышать 100%.</p>
           <div className="tscroll"><table>
-            <thead><tr><th scope="col">Место</th><th scope="col">Категория</th><th scope="col">Строки</th><th scope="col">Доля</th></tr></thead>
+            <thead><tr><th scope="col">Место</th><th scope="col">Категория</th><th scope="col">Определение</th>
+              {showMechanisms && <><th scope="col">Механики</th><th scope="col">Работы</th></>}
+              <th scope="col">{showMechanisms ? "Продукты" : "Строки"}</th><th scope="col">Доля</th>
+              {showExamples && <th scope="col">Примеры</th>}</tr></thead>
             <tbody>{metric.rows.map(row => <tr key={row.id}><td>{row.rank}</td><th scope="row">{row.name}</th>
+              <td>{row.definition || "—"}</td>
+              {showMechanisms && <><td>{row.mechanisms.join(" · ") || "—"}</td><td>{row.workCount ?? "—"}</td></>}
               <td>{row.count}</td><td>{row.share === null ? "—" : percent.format(row.share / 100)}</td>
+              {showExamples && <td>{row.examples.length ? <details>
+                <summary>{row.exampleCount} из {row.availableExamples}</summary>
+                <ol>{row.examples.map(example => <li key={example.rowId}>
+                  {example.productType && <strong>{example.productType} · </strong>}
+                  {example.text} <span className="muted small">Команда №{example.teamId}, слайд {example.slide}</span>
+                </li>)}</ol>
+              </details> : row.exampleCount === undefined ? "—" : `${row.exampleCount} из ${row.availableExamples}`}</td>}
             </tr>)}
-            {!metric.rows.length && <tr><td colSpan={4} className="muted">Категории по этому показателю не определены.</td></tr>}
+            {!metric.rows.length && <tr><td colSpan={5} className="muted">Категории по этому показателю не определены.</td></tr>}
             </tbody>
           </table></div>
         </>}
       </section>
-      {snapshot.diagnostics.length > 0 && <UnstructuredTopics entries={snapshot.diagnostics} works={snapshot.works} />}
+      {admin && snapshot.unresolvedCoverage && snapshot.diagnostics.length > 0 &&
+        <UnstructuredTopics entries={snapshot.diagnostics} coverage={snapshot.unresolvedCoverage} />}
     </>}
   </section>;
 }

@@ -77,7 +77,8 @@ def collect_draft_evidence(
         if grid_verified:
             values = [
                 (row["row_id"], ExtractedRow(table=table, fields={
-                    field: CitedValue(text=row["fields"][field], slide=slide) for field in TABLE_FIELDS[table]
+                    field: CitedValue(text=value, slide=slide) if (value := row["fields"][field]) and value.strip() else None
+                    for field in TABLE_FIELDS[table]
                 }))
                 for row in candidates
             ]

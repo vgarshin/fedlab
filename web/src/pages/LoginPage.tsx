@@ -4,7 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 
 export default function LoginPage() {
-  const denied = new URLSearchParams(window.location.search).get("error") === "no_access";
+  const { pathname, search, hash } = window.location;
+  const denied = new URLSearchParams(search).get("error") === "no_access";
+  const openingReport = pathname === "/reports" || (pathname === "/analytics" && hash === "#report");
   const login = useQuery({
     queryKey: ["login-method"], queryFn: () => api.get<{ method: "local" | "yandex" }>("/api/auth/method"),
   });
@@ -29,7 +31,7 @@ export default function LoginPage() {
             <label htmlFor="local-login-email">Email</label>
             <input id="local-login-email" name="email" type="email" autoComplete="email" required
               style={{ display: "block", width: "100%", margin: ".4rem 0 1rem" }} />
-            <input type="hidden" name="return_to" value={window.location.pathname === "/reports" ? "/reports" : "/"} />
+            <input type="hidden" name="return_to" value={openingReport ? "/reports" : "/"} />
             <button className="btn primary big">Sign in locally</button>
           </form>}
           {login.data?.method === "yandex" && <>

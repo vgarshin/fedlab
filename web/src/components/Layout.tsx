@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { useEffect, type ReactNode } from "react";
+import { Link, NavLink, useLocation, useNavigationType } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import type { Me } from "../types";
@@ -11,6 +11,14 @@ import ThemeSwitch from "./ThemeSwitch";
 // to the link of the page you are on.
 export default function Layout({ me, children }: { me: Me; children: ReactNode }) {
   const qc = useQueryClient();
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  useEffect(() => {
+    const section = document.getElementById(location.hash.slice(1));
+    if (section?.classList.contains("page-section")) section.scrollIntoView();
+    if (!location.hash && navigationType === "PUSH") window.scrollTo(0, 0);
+  }, [location, navigationType]);
+
   const admin = me.role === "admin";
   async function logout() {
     await api.post("/api/auth/logout");
@@ -18,8 +26,12 @@ export default function Layout({ me, children }: { me: Me; children: ReactNode }
     window.location.assign("/");
   }
   const items: [string, string, boolean][] = [
-    ["/", "Runs", true], ["/analytics", "Analytics", true], ["/reports", "Report", admin], ["/playground", "Playground", true], ["/prompts", "Prompts", admin],
-    ["/models", "Models", admin], ["/integrations", "Integrations", admin], ["/settings", "Settings", admin], ["/users", "Users", admin], ["/developers", "API", admin], ["/manual", "Manual", true],
+    ["/", "Runs", true],
+    ["/analytics", "Analytics", true],
+    ["/playground", "Playground", true],
+    ["/integrations", "Integrations", admin],
+    ["/manual", "Manual", true],
+    ["/settings", "Settings", admin],
   ];
   return (
     <>

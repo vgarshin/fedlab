@@ -14,7 +14,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from api.deps import KEY_PREFIX, Admin, Db, SessionAdmin, hash_key, require_admin, current_user
+from api.deps import KEY_PREFIX, Admin, Db, SessionAdmin, hash_key, require_admin, current_user, require_session_user
 from core.db import ApiKey, AuditLog
 
 router = APIRouter(prefix="/api/meta", tags=["api keys & reference"])
@@ -76,6 +76,8 @@ def _needs(route: APIRoute) -> str:
         return "admin (browser login; not by API key)"
     if require_admin in calls:
         return "admin"
+    if require_session_user in calls:
+        return "viewer (browser login; not by API key)"
     if current_user in calls:
         return "viewer"
     return "public"

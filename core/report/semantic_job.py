@@ -12,7 +12,10 @@ from core.manifest import hash_obj
 from core.report.extraction import ExtractedRow
 from core.report.metrics import WorkCoverage
 from core.report.snapshot import WorkRow, build_draft_snapshot
-from core.report.taxonomy import Classification, Taxonomy, build_corpus, classification_batches, validate_classification
+from core.report.taxonomy import (
+    GROUNDED_MECHANISM_POLICY, PRIMARY_MECHANISM_POLICIES, Classification, Taxonomy, build_corpus,
+    classification_batches, validate_classification,
+)
 from core.report.unresolved import TopicDecision, topic_cases, topic_diagnostics, validate_topic_response, with_topic_diagnostics
 
 CLASSIFY = "report_classify"
@@ -21,6 +24,7 @@ TIMEOUT = 3600
 BATCH_SIZE = 8
 MAX_OUTPUT = 2200
 MAX_INPUT = 30_000
+GROUNDED_CLASSIFY_MAX_INPUT = 52_000
 
 
 CONTEXT_VERSION = "same_row_v1"
@@ -61,6 +65,10 @@ def _snapshot(inputs, rows, taxonomy, assignments):
     }
     if mode := inputs.get("classification_context"):
         source["classification_context"] = mode
+    if policy := inputs.get("mechanism_policy"):
+        source["mechanism_policy"] = policy
+    if reviewed_sources := inputs.get("reviewed_mechanism_sources"):
+        source["reviewed_mechanism_sources"] = reviewed_sources
     if reused_from := inputs.get("taxonomy_reused_from"):
         source["taxonomy_reused_from"] = reused_from
     snapshot = build_draft_snapshot(
@@ -76,15 +84,15 @@ def _input_size(prompt: str, payload: str) -> int:
     return len(payload.encode()) + len(prompt.encode()) + 256
 
 
-def _provider_batches(items, prompt, body):
+def _provider_batches(items, prompt, body, *, max_input=MAX_INPUT):
     """Use complete source fields when they fit the request byte limit."""
     batch = []
     for item in items:
-        if _input_size(prompt, json.dumps(body([item]), ensure_ascii=False)) > MAX_INPUT:
+        if _input_size(prompt, json.dumps(body([item]), ensure_ascii=False)) > max_input:
             continue
         proposed = [*batch, item]
         if batch and (len(proposed) > BATCH_SIZE or
-                      _input_size(prompt, json.dumps(body(proposed), ensure_ascii=False)) > MAX_INPUT):
+                      _input_size(prompt, json.dumps(body(proposed), ensure_ascii=False)) > max_input):
             yield batch
             batch = [item]
         else:
@@ -99,7 +107,9 @@ async def _call(db, job, gateway, stage, body):
     prompt = config["prompt"]
     payload = json.dumps(body, ensure_ascii=False)
     size = _input_size(prompt, payload)
-    if size > MAX_INPUT:
+    max_input = (GROUNDED_CLASSIFY_MAX_INPUT if stage == CLASSIFY
+                 and job.inputs.get("mechanism_policy") == GROUNDED_MECHANISM_POLICY else MAX_INPUT)
+    if size > max_input:
         raise SemanticError("input_too_large")
     spent = job.progress["spent_rub"]
     reserved = round(spent + cost_rub(model, size, MAX_OUTPUT), 6)
@@ -127,9 +137,11 @@ async def _call(db, job, gateway, stage, body):
 
 
 async def _classify(db, job, gateway, taxonomy, rows):
+    policy = job.inputs.get("mechanism_policy")
+    primary_mechanisms = policy in PRIMARY_MECHANISM_POLICIES
     contextual = job.inputs.get("classification_context") == CONTEXT_VERSION
     corpus = {record.evidence_id: record for record in build_corpus(
-        {key: row.evidence for key, row in rows.items()}, contextual=contextual,
+        {key: row.evidence for key, row in rows.items()}, contextual=contextual, primary_mechanisms=primary_mechanisms,
     )}
     eligible = {key: record.aspect for key, record in corpus.items()
                 if "[скрыто]" not in record.text}
@@ -137,15 +149,19 @@ async def _classify(db, job, gateway, taxonomy, rows):
                 for key, value in job.progress.get("assignments", {}).items()}
     planned = deque()
     prompt = job.inputs["configs"][CLASSIFY]["prompt"]
+    max_input = GROUNDED_CLASSIFY_MAX_INPUT if policy == GROUNDED_MECHANISM_POLICY else MAX_INPUT
     for batch, categories in classification_batches(taxonomy, eligible, max_records=BATCH_SIZE):
         if not categories:
             continue
         options = [{"id": c.id, "name": c.name, "definition": c.definition} for c in categories]
         records = [classification_record(corpus[key]) for key in batch]
-        for group in _provider_batches(records, prompt, lambda entries: {"records": entries, "categories": options}):
+        for group in _provider_batches(
+            records, prompt, lambda entries: {"records": entries, "categories": options}, max_input=max_input,
+        ):
             planned.append((group, options))
     job.progress = {**job.progress, "classify_total": sum(len(group) for group, _ in planned)}
     split_next = job.progress.get("split_next_classification", False)
+    repaired_singletons = set()
     while planned:
         group, options = planned.popleft()
         pending = [record for record in group if record["evidence_id"] not in existing]
@@ -161,23 +177,43 @@ async def _classify(db, job, gateway, taxonomy, rows):
                 continue
         batch = {record["evidence_id"]: record["aspect"] for record in pending}
         try:
-            response = await _call(db, job, gateway, CLASSIFY, {"records": pending, "categories": options})
-            validated = validate_classification(response, taxonomy, batch)
+            request = {"records": pending, "categories": options}
+            if len(pending) == 1 and pending[0]["evidence_id"] in repaired_singletons:
+                request["format_check"] = (
+                    "Цитируй ровно один непрерывный фрагмент text без многоточия. "
+                    "Проверь JSON, допустимые идентификаторы и число слов в каждой механике."
+                )
+            response = await _call(db, job, gateway, CLASSIFY, request)
+            validated = validate_classification(
+                response, taxonomy, batch, primary_mechanisms=primary_mechanisms,
+                mechanism_texts={item["evidence_id"]: item["text"] for item in pending}
+                if policy == GROUNDED_MECHANISM_POLICY else None,
+            )
         except (ValueError, SemanticError) as exc:
-            if len(pending) == 1 or (isinstance(exc, SemanticError) and str(exc) != "invalid_response"):
+            if isinstance(exc, SemanticError) and str(exc) != "invalid_response":
                 raise
-            split_next = True
-            planned.appendleft((pending, options))
-            continue
+            if len(pending) > 1:
+                split_next = True
+                planned.appendleft((pending, options))
+                continue
+            evidence_id, aspect = next(iter(batch.items()))
+            if policy != GROUNDED_MECHANISM_POLICY or aspect != "mechanism":
+                raise
+            if evidence_id not in repaired_singletons:
+                repaired_singletons.add(evidence_id)
+                planned.appendleft((pending, options))
+                continue
+            validated = [Classification(evidence_id=evidence_id, category_ids=(), unresolved=True)]
         existing.update((item.evidence_id, item) for item in validated)
-        job.progress = {**job.progress, "assignments": {key: value.model_dump(mode="json") for key, value in existing.items()}}
+        job.progress = {**job.progress, "assignments": {key: value.model_dump(mode="json", exclude_none=True) for key, value in existing.items()}}
         job.updated_at = now()
         await db.commit()
     return [existing.get(key) or Classification(evidence_id=key, category_ids=(), unresolved=True) for key in corpus]
 
 
 async def _topics(db, job, gateway, snapshot, rows):
-    cases = topic_cases(snapshot["table_metrics"], rows)
+    cases = topic_cases(snapshot["table_metrics"], rows,
+                        primary_mechanisms=job.inputs.get("mechanism_policy") in PRIMARY_MECHANISM_POLICIES)
     decisions = {key: TopicDecision.model_validate(value) for key, value in job.progress.get("topics", {}).items()}
     eligible = [case for case in cases if case.fields and all(
         "[скрыто]" not in value for value in case.fields.values()
@@ -190,9 +226,11 @@ async def _topics(db, job, gateway, snapshot, rows):
     batches = deque(_provider_batches(eligible, job.inputs["configs"][TOPICS]["prompt"], request))
     job.progress = {**job.progress, "topics_total": sum(map(len, batches))}
     split_next = job.progress.get("split_next_topics", False)
+    skipped = set(job.progress.get("topic_format_failures", ()))
+    repaired = set()
     while batches:
         batch = batches.popleft()
-        pending = [case for case in batch if case.id not in decisions]
+        pending = [case for case in batch if case.id not in decisions and case.id not in skipped]
         if not pending:
             continue
         if split_next:
@@ -204,13 +242,30 @@ async def _topics(db, job, gateway, snapshot, rows):
                 batches.appendleft(pending[:middle])
                 continue
         try:
-            response = await _call(db, job, gateway, TOPICS, request(pending))
+            payload = request(pending)
+            if len(pending) == 1 and pending[0].id in repaired:
+                payload["format_check"] = (
+                    "Цитата должна быть дословным непрерывным фрагментом одного поля. "
+                    "Если такую цитату подобрать нельзя, верни status unclear и пустой список topics."
+                )
+            response = await _call(db, job, gateway, TOPICS, payload)
             validated = validate_topic_response(response, pending)
         except (ValueError, SemanticError) as exc:
-            if len(pending) == 1 or (isinstance(exc, SemanticError) and str(exc) != "invalid_response"):
+            if isinstance(exc, SemanticError) and str(exc) != "invalid_response":
                 raise
-            split_next = True
-            batches.appendleft(pending)
+            if len(pending) > 1:
+                split_next = True
+                batches.appendleft(pending)
+                continue
+            case_id = pending[0].id
+            if case_id not in repaired:
+                repaired.add(case_id)
+                batches.appendleft(pending)
+                continue
+            skipped.add(case_id)
+            job.progress = {**job.progress, "topic_format_failures": sorted(skipped)}
+            job.updated_at = now()
+            await db.commit()
             continue
         decisions.update(validated)
         job.progress = {**job.progress, "topics": {key: value.model_dump(mode="json") for key, value in decisions.items()}}

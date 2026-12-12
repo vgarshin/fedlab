@@ -53,3 +53,30 @@ async def test_invalid_classification_batch_is_split_and_checkpointed(monkeypatc
     assert batches == [2, 1, 1]
     assert len(result) == len(job.progress["assignments"]) == db.commit.await_count == 2
     assert all(item.category_ids == ("one",) for item in result)
+
+
+async def test_invalid_topic_is_retried_and_then_left_unassessed(monkeypatch):
+    from core.report.unresolved import TopicCase
+
+    cases = [TopicCase(key, "ideas", "mechanisms", key, {"uniqueness": "Проверено"}, {"uniqueness": 2})
+             for key in ("first", "second")]
+    monkeypatch.setattr(semantic_job, "topic_cases", lambda *args, **kwargs: cases)
+    job = SimpleNamespace(inputs={"configs": {semantic_job.TOPICS: {"prompt": "Prompt"}}}, progress={})
+    db = SimpleNamespace(commit=AsyncMock())
+    attempts = []
+
+    async def call(db, job, gateway, stage, request):
+        ids = [case["id"] for case in request["cases"]]
+        attempts.append((ids, "format_check" in request))
+        if "first" in ids:
+            return "{}"
+        return json.dumps({"cases": [{"id": "second", "status": "unclear", "topics": []}]})
+
+    monkeypatch.setattr(semantic_job, "_call", call)
+    diagnostics = await semantic_job._topics(db, job, None, {"table_metrics": {}}, {})
+    assert attempts == [(["first", "second"], False), (["first"], False),
+                        (["first"], True), (["second"], False)]
+    assert [item["status"] for item in diagnostics] == ["not_assessed", "unclear"]
+    assert job.progress["topic_format_failures"] == ["first"]
+    await semantic_job._topics(db, job, None, {"table_metrics": {}}, {})
+    assert len(attempts) == 4

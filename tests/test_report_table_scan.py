@@ -3,7 +3,7 @@ import fitz
 from core.db import ReportPipeline, Run, Team
 from core.manifest import sha256_bytes
 from core.report.preparation import prepare_report_source
-from core.report.table_scan import run_table_scan, scan_pdf
+from core.report.table_scan import _candidate_tables, _column_tables, run_table_scan, scan_pdf
 from tests.test_api import H, login, seeded_client
 
 
@@ -27,6 +27,32 @@ def test_pdf_grid_resolves_candidates_and_skips_repeated_headings():
     assert result["slides"] == [{"slide": 1, "candidate_tables": [1], "structured_tables": [1]}]
     assert len(result["rows"]) == 1
     assert result["rows"][0]["fields"]["problem"] == "Нет лимита"
+
+
+def test_summary_and_product_references_do_not_create_benchmark_candidates():
+    summary = "системные выводы (таблица 1) потеря кешбэка на сбп"
+    assert _candidate_tables(summary, summary, _column_tables(summary), {1}) == set()
+    product = "тип продукта возраст уникальность ключевые условия по данным таблицы 1"
+    assert _candidate_tables(product, "", _column_tables(product), {1, 2}) == {2}
+    mixed = product + " банк тип продукта незакрытая потребность причина"
+    assert _candidate_tables(mixed, "", _column_tables(mixed), {1, 2}) == {1, 2}
+    assert _candidate_tables(mixed, summary, {1, 2}, {1, 2}) == {1, 2}
+
+
+def test_a_grid_row_with_a_blank_cause_still_supplies_evidence():
+    from types import SimpleNamespace
+
+    from core.report.assemble import collect_draft_evidence
+
+    with fitz.open(stream=table_pdf(), filetype="pdf") as doc:
+        page = doc[0]
+        page.add_redact_annot((414, 132, 555, 150))
+        page.apply_redactions(graphics=0)
+        evidence = scan_pdf(doc.tobytes(), 7)
+    rows, _ = collect_draft_evidence([SimpleNamespace(team_id=7, outcome="done", evidence=evidence)], [])
+    row, = rows.values()
+    assert row.evidence.fields["problem"].text == "Нет лимита"
+    assert row.evidence.fields["cause"] is None
 
 
 async def test_report_scan_checks_hash_and_retries_only_failed_works(tmp_path):
@@ -55,6 +81,9 @@ async def test_report_scan_checks_hash_and_retries_only_failed_works(tmp_path):
         assert queue.jobs[-1] == ("scan_report_tables_job", (queued["scan_id"],))
         assert (await client.post(base + "/preparation", headers=H)).status_code == 409
         pipeline_url = base + "/pipeline"
+        assert (await client.post(pipeline_url, json={"cap_rub": 10}, headers=H)).status_code == 409
+        selected = await client.put("/api/analytics-model-settings", headers=H, json={"model_id": "m1"})
+        assert selected.status_code == 200
         assert (await client.post(pipeline_url, json={"cap_rub": 10}, headers=H)).status_code == 202
         async with state.sessions() as db:
             pipeline = await db.get(ReportPipeline, run_id)

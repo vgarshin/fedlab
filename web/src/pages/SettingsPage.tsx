@@ -15,19 +15,16 @@ export default function SettingsPage() {
   const [e, setE] = useState<SettingsData["export"] | null>(null);
   const [cap, setCap] = useState<string>("");
   const [ocrPages, setOcrPages] = useState<string>("");
-  const cache = useQuery({ queryKey: ["cache"], queryFn: () => api.get<CacheInfo>("/api/settings/cache") });
-  const [wipe, setWipe] = useState({ llm: true, ocr: false, confirm: "" });
-  const clear = useMutation({
-    mutationFn: () => api.post<{ removed: Record<string, number> }>("/api/settings/cache/clear", wipe),
-    onSuccess: () => { setWipe({ ...wipe, confirm: "" }); qc.invalidateQueries({ queryKey: ["cache"] }); },
-  });
   useEffect(() => { if (q.data) { setE(q.data.export); setCap(String(q.data.budget.run_cap_rub)); setOcrPages(String(q.data.ocr.max_pages)); } }, [q.data]);
   const save = useMutation({
     mutationFn: (body: object) => api.put("/api/settings", body),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["settings"] }); qc.invalidateQueries({ queryKey: ["run"] }); },
   });
   const s = q.data;
-  if (!s || !e) return <p className="muted">Loading…</p>;
+  if (!s || !e) return <>
+    <h1>Settings</h1>
+    {q.isError ? <p className="error">{String(q.error)}</p> : <p className="muted">Loading…</p>}
+  </>;
   const enabled = (models.data ?? []).filter((m) => m.enabled);
   const modelSel = (key: "grade_model" | "detect_model") => (
     <select value={s.defaults[key]} onChange={(ev) => save.mutate({ defaults: { [key]: ev.target.value } })}>
@@ -53,7 +50,7 @@ export default function SettingsPage() {
         <h3>Model and prompt per stage</h3>
         <div className="model-row"><strong>Grading</strong>{modelSel("grade_model")}{promptSel("grade_prompt", false)}</div>
         <div className="model-row"><strong>AI detection</strong>{modelSel("detect_model")}{promptSel("detect_prompt", true)}</div>
-        <p className="muted small">Used by every run when a stage starts. Publish a new prompt version on the Prompts page and the latest published version is picked up automatically. Models are switched on/off on the Models page. Changing a choice makes the next “Run” recompute only the results that used the old choice.</p>
+        <p className="muted small">Used by every run when a stage starts. Publish a new prompt version in the Prompts section and the latest published version is picked up automatically. Models are switched on/off in the Models section. Changing a choice makes the next “Run” recompute only the results that used the old choice.</p>
       </div>
 
       <div className="card">
@@ -89,20 +86,31 @@ export default function SettingsPage() {
 
       <ReportSettings />
       <ReportRosters />
-
-      <div className="card danger">
-        <h3>⚠ Danger zone · clear cache</h3>
-        <p className="small">The cache holds answers already paid for: <strong>LLM answers</strong> {cache.data ? `(${cache.data.llm.objects} objects, ${(cache.data.llm.bytes / 1048576).toFixed(1)} MB)` : ""} and <strong>OCR pages</strong> {cache.data ? `(${cache.data.ocr.objects} objects, ${(cache.data.ocr.bytes / 1048576).toFixed(1)} MB)` : ""}.
-          While it exists, running the same work with the same prompt and model again returns the stored answer instantly for 0 ₽ and with the same result.
-          After clearing, the next run of those works calls the model and <strong>costs money again</strong> (and may give slightly different grades). Results already stored in runs and exports are not deleted.</p>
-        <div><Switch checked={wipe.llm} onChange={(on) => setWipe({ ...wipe, llm: on })} label="LLM answers (grading, AI detection)" /></div>
-        <div style={{ marginTop: ".3rem" }}><Switch checked={wipe.ocr} onChange={(on) => setWipe({ ...wipe, ocr: on })} label="OCR pages" /></div>
-        <p className="row"><input placeholder="type CLEAR to confirm" value={wipe.confirm} onChange={(ev) => setWipe({ ...wipe, confirm: ev.target.value })} style={{ minWidth: "12rem" }} />
-          <button className="btn danger-btn" disabled={clear.isPending || wipe.confirm !== "CLEAR" || !(wipe.llm || wipe.ocr)}
-            onClick={() => { if (window.confirm("Really delete the selected cache? Re-running works will cost money again.")) clear.mutate(); }}>Clear cache</button>
-          {clear.isSuccess && <span className="muted">removed: {Object.entries(clear.data.removed).map(([k, n]) => `${n} ${k}`).join(", ")}</span>}
-          {clear.isError && <span className="error">{String(clear.error)}</span>}</p>
-      </div>
     </>
+  );
+}
+
+export function CacheDangerZone() {
+  const qc = useQueryClient();
+  const cache = useQuery({ queryKey: ["cache"], queryFn: () => api.get<CacheInfo>("/api/settings/cache") });
+  const [wipe, setWipe] = useState({ llm: true, ocr: false, confirm: "" });
+  const clear = useMutation({
+    mutationFn: () => api.post<{ removed: Record<string, number> }>("/api/settings/cache/clear", wipe),
+    onSuccess: () => { setWipe({ ...wipe, confirm: "" }); qc.invalidateQueries({ queryKey: ["cache"] }); },
+  });
+  return (
+    <div className="card danger">
+      <h3>⚠ Danger zone · clear cache</h3>
+      <p className="small">The cache holds answers already paid for: <strong>LLM answers</strong> {cache.data ? `(${cache.data.llm.objects} objects, ${(cache.data.llm.bytes / 1048576).toFixed(1)} MB)` : ""} and <strong>OCR pages</strong> {cache.data ? `(${cache.data.ocr.objects} objects, ${(cache.data.ocr.bytes / 1048576).toFixed(1)} MB)` : ""}.
+        While it exists, running the same work with the same prompt and model again returns the stored answer instantly for 0 ₽ and with the same result.
+        After clearing, the next run of those works calls the model and <strong>costs money again</strong> (and may give slightly different grades). Results already stored in runs and exports are not deleted.</p>
+      <div><Switch checked={wipe.llm} onChange={(on) => setWipe({ ...wipe, llm: on })} label="LLM answers (grading, AI detection)" /></div>
+      <div style={{ marginTop: ".3rem" }}><Switch checked={wipe.ocr} onChange={(on) => setWipe({ ...wipe, ocr: on })} label="OCR pages" /></div>
+      <p className="row"><input placeholder="type CLEAR to confirm" value={wipe.confirm} onChange={(ev) => setWipe({ ...wipe, confirm: ev.target.value })} style={{ minWidth: "12rem" }} />
+        <button className="btn danger-btn" disabled={clear.isPending || wipe.confirm !== "CLEAR" || !(wipe.llm || wipe.ocr)}
+          onClick={() => { if (window.confirm("Really delete the selected cache? Re-running works will cost money again.")) clear.mutate(); }}>Clear cache</button>
+        {clear.isSuccess && <span className="muted">removed: {Object.entries(clear.data.removed).map(([k, n]) => `${n} ${k}`).join(", ")}</span>}
+        {clear.isError && <span className="error">{String(clear.error)}</span>}</p>
+    </div>
   );
 }

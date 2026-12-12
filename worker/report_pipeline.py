@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from api.routes import reports
 from core.report.preparation import QUEUE
+from core.report.taxonomy import MECHANISM_POLICY
 from core.db import ReportPipeline, ReportRecoveryBatch, ReportSemanticJob, ReportTaxonomyJob, User
 
 _TERMINAL = {"complete", "failed"}
@@ -22,8 +23,10 @@ async def _recover(state, db, run_id, user, p, allowance):
     planned = p.get("planned")
     if planned:
         if not p.get("batch_id") or p.get("retry"):
-            batch = await reports.start_recovery_batch(run_id, reports.RecoveryBatchStart.model_validate(planned),
-                                                       user, db, state)
+            batch = await reports._start_recovery_batch(
+                run_id, reports.RecoveryBatchStart.model_validate(planned), user, db, state,
+                model=p.get("model"), legacy_plan="model" not in p,
+            )
             p.update(batch_id=batch["id"], retry=None)
         else:
             row = await db.get(ReportRecoveryBatch, p["batch_id"])
@@ -57,7 +60,7 @@ async def _recover(state, db, run_id, user, p, allowance):
         return
 
     scan_id = p["scan_id"]
-    config = await reports._recovery_config(db)
+    config = await reports._recovery_config(db, await _pinned_model(db, p))
     remaining = round(allowance - p.get("recovery_spent", 0), 6)
     reservation = 0.0
     selections = []
@@ -81,6 +84,12 @@ async def _recover(state, db, run_id, user, p, allowance):
         p["cursor"] += 1
     if selections:
         p["planned"] = {"selections": selections, "cap_rub": max(0.000001, reservation)}
+
+
+async def _pinned_model(db, progress):
+    if "model" not in progress:
+        progress["model"] = await reports._report_model(db)
+    return progress["model"]
 
 
 async def _advance(state, db, job, user, p):
@@ -122,7 +131,7 @@ async def _advance(state, db, job, user, p):
         if scan["status"] == "complete":
             if not scan["successful"]:
                 raise PipelineStopped("scan_failed")
-            ready = await reports.semantic_readiness(run_id, user, db)
+            ready = await reports._semantic_readiness(run_id, db, p.get("model"))
             if any(not entry["model_id"] for entry in ready["steps"]):
                 raise PipelineStopped("settings_missing")
             p.update(step="recover", done=0, total=None)
@@ -136,9 +145,12 @@ async def _advance(state, db, job, user, p):
                 if result["status"] == "queued":
                     await reports._enqueue_taxonomy(state, await db.get(ReportTaxonomyJob, result["id"]))
                 return
-            p["taxonomy_reused"] = bool(result and result["status"] == "approved")
+            p["taxonomy_reused"] = bool(result and result["status"] == "approved"
+                                        and result.get("mechanism_policy") == MECHANISM_POLICY)
             if not p["taxonomy_reused"]:
-                result = await reports.start_taxonomy(run_id, taxonomy_budget, user, db, state)
+                result = await reports._start_taxonomy(
+                    run_id, taxonomy_budget, user, db, state, model=await _pinned_model(db, p),
+                )
             p["taxonomy_id"] = result["id"]
         else:
             row = await db.get(ReportTaxonomyJob, p["taxonomy_id"])
@@ -166,9 +178,9 @@ async def _advance(state, db, job, user, p):
                 if prior["status"] == "queued":
                     await reports._enqueue_semantic(state, await db.get(ReportSemanticJob, prior["id"]))
                 return
-            result = await reports.start_semantic(run_id, reports.SemanticStart(
+            result = await reports._start_semantic(run_id, reports.SemanticStart(
                 cap_rub=cap, taxonomy_id=p["taxonomy_id"],
-            ), user, db, state)
+            ), user, db, state, model=await _pinned_model(db, p))
             p["semantic_id"] = result["id"]
         else:
             row = await db.get(ReportSemanticJob, p["semantic_id"])

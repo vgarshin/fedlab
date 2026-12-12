@@ -9,7 +9,7 @@ from api.deps import Admin, CurrentUser, Db, State
 from core import appsettings, keys, registry
 from core.db import AuditLog, ModelEntry, PromptVersion, Team
 from core.llm import BudgetExceeded, CallTag, Gateway, LLMError
-from core.report.llm_config import STAGES, model_id
+from core.report.llm_config import model_id
 from core.stages import grading
 from core.storage import get_json
 
@@ -154,25 +154,21 @@ async def patch_model(model_id: str, body: ModelPatch, admin: Admin, db: Db) -> 
     return model_out(m)
 
 @router.get("/analytics-model-settings")
-async def analytics_model_settings(_: Admin, db: Db) -> list[dict]:
-    return [{"stage": stage, "label": label, "model_id": await model_id(db, stage),
-             "available_in_report": True}
-            for stage, label in STAGES.items()]
+async def analytics_model_settings(_: Admin, db: Db) -> dict:
+    return {"model_id": await model_id(db)}
 
 
 class AnalyticsModelPatch(BaseModel):
     model_id: str
 
 
-@router.put("/analytics-model-settings/{stage}")
-async def set_analytics_model(stage: str, body: AnalyticsModelPatch, admin: Admin, db: Db) -> dict:
-    if stage not in STAGES:
-        raise HTTPException(404, "Analytics step not found.")
+@router.put("/analytics-model-settings")
+async def set_analytics_model(body: AnalyticsModelPatch, admin: Admin, db: Db) -> dict:
     model = await db.get(ModelEntry, body.model_id)
     if model is None or not model.enabled or model.provider != "yandex":
         raise HTTPException(422, "Choose an enabled Yandex model.")
-    await appsettings.save(db, "report.model", {stage: model.id}, admin.id)
+    await appsettings.save(db, "report.model", {"shared": model.id}, admin.id)
     db.add(AuditLog(user_id=admin.id, action="analytics_model_selected",
-                    details={"stage": stage, "model_id": model.id}))
+                    details={"model_id": model.id}))
     await db.commit()
     return {"model_id": model.id}

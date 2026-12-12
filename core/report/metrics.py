@@ -99,6 +99,42 @@ def _coverage(works: Mapping[str, WorkCoverage], table: str) -> dict:
     return {"denominator": len(works), "work_ids_by_status": by_status}
 
 
+def row_match_coverage(table_metrics: Mapping[str, dict]) -> dict | None:
+    """Count each verified row once, with a match in any primary metric."""
+    primary = {
+        "benchmark": ("product_types", "problems", "causes"),
+        "ideas": ("product_types", "mechanisms"),
+        "promotions": ("triggers", "benefits", "channels", "goals"),
+    }
+
+    def counts(total: int, unmatched: int) -> dict:
+        return {"rows": total, "matched": total - unmatched, "unmatched": unmatched}
+
+    tables = {}
+    by_bank = {}
+    for group, keys in primary.items():
+        metrics = [table_metrics.get(group, {}).get(key, {}) for key in keys]
+        if any("unresolved_row_ids" not in metric or "denominator" not in metric for metric in metrics):
+            return None
+        total = metrics[0]["denominator"]
+        if any(metric["denominator"] != total for metric in metrics):
+            return None
+        unmatched = set.intersection(*(set(metric["unresolved_row_ids"]) for metric in metrics))
+        tables[group] = counts(total, len(unmatched))
+        if group == "benchmark":
+            for bank, item in table_metrics[group].get("by_bank", {}).items():
+                problems = item["problems"]
+                rows = set(problems["unresolved_row_ids"])
+                rows.update(row_id for category in problems["ranking"] for row_id in category.get("row_ids", ()))
+                if len(rows) == problems["denominator"]:
+                    by_bank[bank] = counts(len(rows), len(unmatched & rows))
+    return {
+        "overall": counts(sum(item["rows"] for item in tables.values()), sum(item["unmatched"] for item in tables.values())),
+        "tables": tables,
+        "by_bank": by_bank,
+    }
+
+
 def calculate_table_metrics(
     works: Sequence[WorkCoverage], benchmark: Sequence[BenchmarkRow],
     ideas: Sequence[IdeaRow], promotions: Sequence[PromotionRow],

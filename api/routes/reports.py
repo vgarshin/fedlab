@@ -1,4 +1,4 @@
-"""Admin-only participation preview and report snapshot storage."""
+"""Report operations and saved results."""
 
 import asyncio
 import io
@@ -15,25 +15,33 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
-from api.deps import Db, SessionAdmin, State
+from api.deps import Db, SessionAdmin, SessionUser, State
 from core.db import (
+    AppSetting,
     AuditLog, ReportPipeline, ReportPreparation, ReportRecovery, ReportRecoveryBatch, ReportSemanticJob, ReportSnapshot,
     ReportTableScan, ReportTableScanWork, ReportTaxonomyJob, Run, Team, now,
 )
 from core.manifest import hash_obj, sha256_bytes
 from core.report.assemble import assemble_draft, collect_draft_evidence
 from core.report.cohort import eligibility_counts, table_eligibility, worksheet_team_memberships
+from core.report.extraction import CitedValue
 from core.report.export import export_docx, export_xlsx, validate_export_data
 from core.report.glossary import active_glossary
-from core.report.llm_config import STAGES, resolve
+from core.report.llm_config import DEFAULT_MODEL, STAGES, model_config, resolve_prompt
+from core.report.metrics import row_match_coverage
 from core.report.preparation import QUEUE, STALE_AFTER
 from core.report.recovery import (
     MAX_OUTPUT_TOKENS, RECOVERY_TIMEOUT_SECONDS, RecoveryError, prepare_recovery, recoverable_slides, recovery_reservation,
 )
 from core.report.semantic_job import CLASSIFY, CONTEXT_INSTRUCTIONS, CONTEXT_VERSION, TOPICS, TIMEOUT as SEMANTIC_TIMEOUT
+from core.report.results import viewer_results
+from core.report.unresolved import unresolved_coverage
 from core.report.roster import active_roster, roster_key, roster_source
 from core.report.table_scan import SCAN_STALE_AFTER
-from core.report.taxonomy import Aspect, build_corpus
+from core.report.taxonomy import (
+    GROUNDED_MECHANISM_POLICY, MECHANISM_CLASSIFY_INSTRUCTIONS, MECHANISM_EVIDENCE_INSTRUCTIONS,
+    MECHANISM_POLICY, MECHANISM_TAXONOMY_INSTRUCTIONS, Aspect, build_corpus,
+)
 from core.report.taxonomy_job import STAGES as TAXONOMY_STAGES, TIMEOUT as TAXONOMY_TIMEOUT, redact_evidence, taxonomy_sample
 from core.report.participation import SubmittedWork, calculate_participation_preview
 from core.report.participants import (
@@ -115,12 +123,32 @@ def _validate_snapshot(raw: bytes) -> dict:
     return payload
 
 
+def _viewer_snapshot_filter():
+    # Saved artifacts also contain pilots, imports, and drafts from unfinished jobs.
+    return (
+        ReportSnapshot.payload["source"]["classification_mode"].as_string() == "semantic",
+        ReportSnapshot.payload["source"]["pilot_team_ids"].as_string().is_(None),
+        select(ReportSemanticJob.id).where(
+            ReportSemanticJob.status == "complete",
+            ReportSemanticJob.progress["snapshot_id"].as_string() == ReportSnapshot.id,
+        ).exists(),
+    )
+
+
 @router.get("/snapshots")
-async def list_snapshots(_: SessionAdmin, db: Db) -> list[dict]:
+async def list_snapshots(user: SessionUser, db: Db, latest: bool = False) -> list[dict]:
     statement = select(ReportSnapshot).options(defer(ReportSnapshot.payload)).order_by(
         ReportSnapshot.created_at.desc(), ReportSnapshot.id,
     )
-    return [_snapshot_summary(row) for row in (await db.scalars(statement)).all()]
+    if latest or user.role != "admin":
+        statement = statement.where(*_viewer_snapshot_filter())
+    rows = (await db.scalars(statement)).all()
+    if latest:
+        by_run = {}
+        for row in rows:
+            by_run.setdefault(row.source_run_id, row)
+        rows = list(by_run.values())
+    return [_snapshot_summary(row) for row in rows]
 
 
 @router.post("/snapshots", status_code=201)
@@ -154,31 +182,40 @@ async def save_snapshot(
     return _snapshot_summary(snapshot)
 
 
-async def _get_snapshot(db: Db, snapshot_id: str) -> ReportSnapshot:
-    snapshot = await db.get(ReportSnapshot, snapshot_id)
+async def _snapshot_for_user(db: Db, snapshot_id: str, *, admin: bool) -> dict:
+    statement = select(ReportSnapshot).where(ReportSnapshot.id == snapshot_id)
+    if not admin:
+        statement = statement.where(*_viewer_snapshot_filter())
+    snapshot = await db.scalar(statement)
     if snapshot is None:
         raise HTTPException(404, "Report snapshot not found")
-    return snapshot
+    return snapshot.payload if admin else viewer_results(snapshot.payload)
 
 
 @router.get("/snapshots/{snapshot_id}")
-async def get_snapshot(snapshot_id: str, _: SessionAdmin, db: Db) -> Response:
-    snapshot = await _get_snapshot(db, snapshot_id)
-    return Response(json.dumps(snapshot.payload, ensure_ascii=False), media_type="application/json",
+async def get_snapshot(snapshot_id: str, user: SessionUser, db: Db, include_row_coverage: bool = False) -> Response:
+    payload = await _snapshot_for_user(db, snapshot_id, admin=user.role == "admin")
+    if include_row_coverage and user.role == "admin":
+        additions = {
+            "row_match_coverage": row_match_coverage(payload["table_metrics"]),
+            "unresolved_coverage": unresolved_coverage(payload),
+        }
+        payload = {**payload, **{key: value for key, value in additions.items() if value is not None}}
+    return Response(json.dumps(payload, ensure_ascii=False), media_type="application/json",
                     headers={"Cache-Control": "no-store"})
 
 
 @router.get("/snapshots/{snapshot_id}/download/{format}")
-async def download_snapshot(snapshot_id: str, format: Literal["xlsx", "docx"], _: SessionAdmin, db: Db) -> Response:
-    snapshot = await _get_snapshot(db, snapshot_id)
+async def download_snapshot(snapshot_id: str, format: Literal["xlsx", "docx"], user: SessionUser, db: Db) -> Response:
+    payload = await _snapshot_for_user(db, snapshot_id, admin=user.role == "admin")
     stream = io.BytesIO()
     renderer, media_type = {
         "xlsx": (export_xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         "docx": (export_docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
     }[format]
-    await asyncio.to_thread(renderer, snapshot.payload, stream)
+    await asyncio.to_thread(renderer, payload, stream)
     return Response(content=stream.getvalue(), media_type=media_type, headers={
-        "Content-Disposition": f'attachment; filename="report-{snapshot.id}.{format}"',
+        "Content-Disposition": f'attachment; filename="report-{snapshot_id}.{format}"',
         "Cache-Control": "no-store",
     })
 
@@ -382,9 +419,17 @@ async def list_recoverable_slides(run_id: int, _: SessionAdmin, db: Db) -> list[
             for row in rows for slide, table in recoverable_slides(row.evidence)]
 
 
-async def _recovery_config(db: Db) -> dict:
+async def _report_model(db: Db, selected_id: str | None = None) -> dict:
     try:
-        model, prompt = await resolve(db, "report_extract")
+        return await model_config(db, selected_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+async def _recovery_config(db: Db, model: dict | None = None) -> dict:
+    model = model if model is not None else await _report_model(db)
+    try:
+        prompt = await resolve_prompt(db, "report_extract")
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     return {**model, "prompt": {"version": prompt.version, "hash": prompt.hash, "text": prompt.text}}
@@ -527,6 +572,13 @@ async def latest_recovery_batch(run_id: int, _: SessionAdmin, db: Db) -> dict | 
 
 @router.post("/runs/{run_id}/recovery-batches", status_code=202)
 async def start_recovery_batch(run_id: int, body: RecoveryBatchStart, user: SessionAdmin, db: Db, state: State) -> dict:
+    return await _start_recovery_batch(run_id, body, user, db, state)
+
+
+async def _start_recovery_batch(
+    run_id: int, body: RecoveryBatchStart, user: SessionAdmin, db: Db, state: State,
+    *, model: dict | None = None, legacy_plan: bool = False,
+) -> dict:
     scan = await _recovery_scan(db, run_id)
     scopes = {(item.team_id, item.slide, item.table) for item in body.selections}
     if len(scopes) != len(body.selections):
@@ -537,7 +589,13 @@ async def start_recovery_batch(run_id: int, body: RecoveryBatchStart, user: Sess
     batch = await db.get(ReportRecoveryBatch, batch_id)
     if batch is None:
         existing = {row.id: row for row in await db.scalars(select(ReportRecovery).where(ReportRecovery.id.in_(ids)))}
-        config = await _recovery_config(db) if len(existing) < len(ids) else None
+        config = None
+        if len(existing) < len(ids):
+            if legacy_plan:
+                # The previous coordinator hashed the former recovery model when planning this batch.
+                setting = await db.get(AppSetting, "report.model.report_extract")
+                model = await _report_model(db, setting.value if setting and isinstance(setting.value, str) else DEFAULT_MODEL)
+            config = await _recovery_config(db, model)
         reservations = {}
         attempts = []
         for recovery_id, selection in ids.items():
@@ -598,16 +656,25 @@ def _semantic_corpus_counts(items: list[ReportTableScanWork], recoveries: list[R
 
 @router.get("/runs/{run_id}/semantic-readiness")
 async def semantic_readiness(run_id: int, _: SessionAdmin, db: Db) -> dict:
+    return await _semantic_readiness(run_id, db)
+
+
+async def _semantic_readiness(run_id: int, db: Db, model: dict | None = None) -> dict:
     scan = await _recovery_scan(db, run_id)
     items, recoveries = await _draft_inputs(db, scan)
     corpus = await asyncio.to_thread(_semantic_corpus_counts, items, recoveries)
     steps = []
+    if model is None:
+        try:
+            model = await model_config(db)
+        except ValueError:
+            pass
     for stage in STAGES:
         if stage == "report_extract":
             continue
         try:
-            model, prompt = await resolve(db, stage)
-            steps.append({"stage": stage, "model_id": model["id"], "prompt_version": prompt.version})
+            prompt = await resolve_prompt(db, stage)
+            steps.append({"stage": stage, "model_id": model["id"] if model else None, "prompt_version": prompt.version})
         except ValueError:
             steps.append({"stage": stage, "model_id": None, "prompt_version": None})
     return {"scan_id": scan.id, "corpus": corpus, "steps": steps}
@@ -628,7 +695,7 @@ def _taxonomy_out(job: ReportTaxonomyJob) -> dict:
     return {"id": job.id, "status": "failed" if interrupted else job.status, "sample_size": len(job.inputs["records"]),
             "cap_rub": job.progress.get("cap_rub", job.inputs["cap_rub"]), "spent_rub": job.progress["spent_rub"],
             "completed_steps": len(steps), "rejected_categories": sum(step.get("rejected", 0) for step in steps),
-            "parent_id": job.inputs.get("parent_id"),
+            "parent_id": job.inputs.get("parent_id"), "mechanism_policy": job.inputs.get("mechanism_policy"),
             "reused_from": job.inputs.get("reused_from"), "categories": steps[-1]["categories"] if steps else [],
             "diagnostic": job.progress.get("diagnostic"),
             "error": "interrupted" if interrupted else job.progress.get("error")}
@@ -644,6 +711,13 @@ async def latest_taxonomy(run_id: int, _: SessionAdmin, db: Db) -> dict | None:
 
 @router.post("/runs/{run_id}/taxonomy", status_code=202)
 async def start_taxonomy(run_id: int, body: TaxonomyStart, user: SessionAdmin, db: Db, state: State) -> dict:
+    return await _start_taxonomy(run_id, body, user, db, state)
+
+
+async def _start_taxonomy(
+    run_id: int, body: TaxonomyStart, user: SessionAdmin, db: Db, state: State,
+    *, model: dict | None = None,
+) -> dict:
     scan = await _recovery_scan(db, run_id)
     await db.scalar(select(ReportTableScan.id).where(ReportTableScan.id == scan.id).with_for_update())
     running = await db.scalar(select(ReportTaxonomyJob).where(ReportTaxonomyJob.scan_id == scan.id,
@@ -663,14 +737,16 @@ async def start_taxonomy(run_id: int, body: TaxonomyStart, user: SessionAdmin, d
         records = await asyncio.to_thread(taxonomy_sample, rows, names, raw)
         if not records:
             raise HTTPException(422, "No usable taxonomy evidence")
+        model = model if model is not None else await _report_model(db)
         configs = {}
         for stage in TAXONOMY_STAGES:
             try:
-                model, prompt = await resolve(db, stage)
+                prompt = await resolve_prompt(db, stage)
             except ValueError as exc:
                 raise HTTPException(409, str(exc)) from exc
-            configs[stage] = {"model": model, "prompt": prompt.text, "version": prompt.version, "hash": prompt.hash}
-        inputs = {"records": records, "configs": configs, "cap_rub": body.cap_rub}
+            text = prompt.text + MECHANISM_TAXONOMY_INSTRUCTIONS
+            configs[stage] = {"model": model, "prompt": text, "version": prompt.version, "hash": hash_obj(text)}
+        inputs = {"records": records, "configs": configs, "cap_rub": body.cap_rub, "mechanism_policy": MECHANISM_POLICY}
         job_id = hash_obj([scan.id, inputs])
         job = await db.get(ReportTaxonomyJob, job_id)
         if job is None:
@@ -766,7 +842,8 @@ async def reuse_taxonomy(run_id: int, body: TaxonomyReuse, user: SessionAdmin, d
     categories = [{**item, "example_ids": []} for item in parent.progress["steps"][-1]["categories"]]
     job = ReportTaxonomyJob(
         id=job_id, scan_id=scan.id, status="complete",
-        inputs={"cap_rub": 0.0, "records": [], "reused_from": {"run_id": original_scan.source_run_id, "taxonomy_id": parent.id}},
+        inputs={"cap_rub": 0.0, "records": [], "mechanism_policy": parent.inputs.get("mechanism_policy"),
+                "reused_from": {"run_id": original_scan.source_run_id, "taxonomy_id": parent.id}},
         progress={"spent_rub": 0.0, "steps": [{"stage": "reuse", "categories": categories}]},
     )
     db.add(job)
@@ -871,7 +948,7 @@ async def _assemble_current(db: Db, state: State, scan: ReportTableScan,
 
 
 class SemanticBudget(BaseModel):
-    cap_rub: float = Field(gt=0, le=1000)
+    cap_rub: float = Field(gt=0, le=1500)
 
 
 class SemanticStart(SemanticBudget):
@@ -914,6 +991,13 @@ async def _enqueue_semantic(state: State, job: ReportSemanticJob) -> None:
 
 @router.post("/runs/{run_id}/semantic", status_code=202)
 async def start_semantic(run_id: int, body: SemanticStart, user: SessionAdmin, db: Db, state: State) -> dict:
+    return await _start_semantic(run_id, body, user, db, state)
+
+
+async def _start_semantic(
+    run_id: int, body: SemanticStart, user: SessionAdmin, db: Db, state: State,
+    *, model: dict | None = None,
+) -> dict:
     scan = await _recovery_scan(db, run_id)
     await db.scalar(select(ReportTableScan.id).where(ReportTableScan.id == scan.id).with_for_update())
     taxonomy = await db.get(ReportTaxonomyJob, body.taxonomy_id)
@@ -935,19 +1019,37 @@ async def start_semantic(run_id: int, body: SemanticStart, user: SessionAdmin, d
         raise HTTPException(422, "No usable taxonomy evidence")
     names = {work["team_name"] for work in scan.source["works"] if work.get("team_name")}
     safe_rows = await asyncio.to_thread(redact_evidence, rows, names, raw)
+    reviewed_sources = taxonomy.inputs.get("reviewed_mechanism_sources", {})
+    applied_sources = []
+    for row_id, patch in reviewed_sources.items():
+        row = safe_rows.get(row_id)
+        if row is None or row.table != 2 or hash_obj(row.model_dump(mode="json")) != patch["row_fingerprint"]:
+            continue
+        citation = CitedValue.model_validate(patch["citation"])
+        if "[скрыто]" in citation.text:
+            continue
+        safe_rows[row_id] = row.model_copy(update={"fields": {**row.fields, "uniqueness": citation}})
+        applied_sources.append(row_id)
     prepared_rows = {key: {"work_id": rows[key].work_id, "evidence": value.model_dump(mode="json")}
                      for key, value in safe_rows.items()}
+    model = model if model is not None else await _report_model(db)
     configs = {}
     for stage in (CLASSIFY, TOPICS):
         try:
-            model, prompt = await resolve(db, stage)
+            prompt = await resolve_prompt(db, stage)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        text = prompt.text + CONTEXT_INSTRUCTIONS if stage == CLASSIFY else prompt.text
-        configs[stage] = {"model": model, "prompt": text, "version": prompt.version, "hash": prompt.hash}
+        text = prompt.text
+        if stage == CLASSIFY:
+            text += CONTEXT_INSTRUCTIONS + MECHANISM_CLASSIFY_INSTRUCTIONS + MECHANISM_EVIDENCE_INSTRUCTIONS
+        configs[stage] = {"model": model, "prompt": text, "version": prompt.version, "hash": hash_obj(text) if stage == CLASSIFY else prompt.hash}
     inputs = {"base": base, "rows": prepared_rows, "taxonomy_id": taxonomy.id,
               "categories": taxonomy.progress["steps"][-1]["categories"], "configs": configs,
-              "cap_rub": body.cap_rub, "classification_context": CONTEXT_VERSION}
+              "cap_rub": body.cap_rub, "classification_context": CONTEXT_VERSION, "mechanism_policy": GROUNDED_MECHANISM_POLICY}
+    if reviewed_sources:
+        inputs["reviewed_mechanism_sources"] = {
+            "requested": len(reviewed_sources), "applied": sorted(applied_sources),
+        }
     if reused_from := taxonomy.inputs.get("reused_from"):
         inputs["taxonomy_reused_from"] = reused_from
     job_id = hash_obj([scan.id, inputs])
@@ -1020,7 +1122,7 @@ async def create_draft(run_id: int, user: SessionAdmin, db: Db, state: State) ->
 
 
 class PipelineStart(BaseModel):
-    cap_rub: float = Field(ge=1, le=1000)
+    cap_rub: float = Field(ge=1, le=1500)
 
 
 def pipeline_out(job: ReportPipeline) -> dict:
@@ -1057,13 +1159,14 @@ async def start_pipeline(run_id: int, body: PipelineStart, user: SessionAdmin, d
         raise HTTPException(404, "Run not found")
     job = await db.get(ReportPipeline, run_id, with_for_update=True)
     if job is None or job.status != "running":
+        model = await _report_model(db)
         prep = await db.get(ReportPreparation, run_id)
         scope = (prep.manifest or {}).get("pilot_team_ids") if prep else None
         if job is None:
             job = ReportPipeline(source_run_id=run_id)
             db.add(job)
         job.id, job.status, job.requested_by = uuid4().hex, "running", user.id
-        job.progress = {"step": "prepare", "cap_rub": body.cap_rub, "pilot_team_ids": scope}
+        job.progress = {"step": "prepare", "cap_rub": body.cap_rub, "pilot_team_ids": scope, "model": model}
         db.add(AuditLog(user_id=user.id, action="report_pipeline_started",
                         details={"run_id": run_id, "pipeline_id": job.id, "cap_rub": body.cap_rub}))
         await db.commit()

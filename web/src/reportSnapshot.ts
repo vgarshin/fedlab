@@ -12,10 +12,28 @@ const topicStatuses: Record<string, string> = {
   topics: "Есть предварительные темы", unclear: "Недостаточно данных для темы",
   missing_source: "Исходное значение отсутствует", not_assessed: "Тема не подтверждена",
 };
+const reviewReasons: Record<string, string> = {
+  feature_only: "Описана функция продукта", downstream_effect: "Описано последствие",
+  desired_result_only: "Описан желаемый результат", protected_source: "Исходное значение скрыто",
+  balance_calculation_without_threshold: "Описан расчёт без порога",
+  nonfinancial_threshold: "Описан нефинансовый барьер",
+  activation_without_lock: "Описана активация без ограничения замены",
+  random_category_is_separate: "Описан случайный выбор категории",
+};
+const fieldLabels: Record<string, string> = {
+  bank: "Банк", product_type: "Тип продукта", problem: "Проблема", cause: "Причина",
+  age: "Возраст", uniqueness: "Уникальность продукта", promotion: "Суть акции",
+  channel: "Канал", goal: "Цель",
+};
 
 type Breakdown = { name: string; teams: number; students: number; works?: number; universities?: number };
-type Rank = { id: string; name: string; rank: number; count: number; share: number | null };
+type Example = { rowId: string; teamId: number; slide: number; text: string; productType?: string };
+type Rank = {
+  id: string; name: string; rank: number; count: number; share: number | null; definition: string;
+  workCount?: number; mechanisms: string[]; exampleCount?: number; availableExamples?: number; examples: Example[];
+};
 type Metric = { path: string; title: string; denominator: number; unresolved: number; rows: Rank[] };
+type RowCoverage = { key: string; name: string; rows: number; matched: number; unmatched: number };
 type Diagnostic = {
   group: string;
   groupLabel: string;
@@ -78,16 +96,18 @@ export function parseReportSnapshot(value: unknown) {
   const source = object(snapshot.source);
   const categories = new Map(list(object(snapshot.taxonomy).categories).map(value => {
     const category = object(value);
-    return [text(category.id), text(category.name)];
+    return [text(category.id), { name: text(category.name), definition: category.definition === undefined ? "" : text(category.definition) }] as const;
   }));
-  const title = (key: string) => categories.get(key) ?? (Object.hasOwn(labels, key) ? labels[key] : key);
+  const title = (key: string) => categories.get(key)?.name ?? (Object.hasOwn(labels, key) ? labels[key] : key);
 
+  const unresolvedCount = (metric: Record<string, unknown>) => snapshot.status === "results"
+    ? count(metric.unresolved_count) : list(metric.unresolved_row_ids).length;
   const metrics: Metric[] = [];
   function readMetrics(node: Record<string, unknown>, path: string[]) {
     if (path.length > 5) return;
     if (Object.hasOwn(node, "ranking")) {
       const denominator = count(node.denominator);
-      const unresolved = list(node.unresolved_row_ids).length;
+      const unresolved = unresolvedCount(node);
       if (unresolved > denominator) throw new Error();
       const rows = list(node.ranking).map(value => {
         const item = object(value);
@@ -95,7 +115,21 @@ export function parseReportSnapshot(value: unknown) {
         if (share !== null && (typeof share !== "number" || !Number.isFinite(share) || share < 0 || share > 100))
           throw new Error();
         const id = text(item.id);
-        return { id, name: title(id), rank: count(item.rank), count: count(item.count), share };
+        return {
+          id, name: title(id), rank: count(item.rank), count: count(item.count), share,
+          definition: categories.get(id)?.definition ?? "",
+          workCount: item.work_count === undefined ? undefined : count(item.work_count),
+          mechanisms: item.mechanisms === undefined ? [] : list(item.mechanisms).map(text),
+          exampleCount: item.example_count === undefined ? undefined : count(item.example_count),
+          availableExamples: item.available_examples === undefined ? undefined : count(item.available_examples),
+          examples: item.example_count === undefined || item.examples === undefined ? [] : list(item.examples).map(value => {
+            const example = object(value);
+            return {
+              rowId: text(example.row_id), teamId: count(example.team_id), slide: count(example.slide),
+              text: text(example.text), productType: example.product_type === undefined ? undefined : text(example.product_type),
+            };
+          }),
+        };
       });
       metrics.push({ path: path.join("/"), title: path.map(title).join(" / "), denominator, unresolved, rows });
       return;
@@ -108,6 +142,54 @@ export function parseReportSnapshot(value: unknown) {
   const sections = object(snapshot.table_metrics);
   for (const section of ["benchmark", "ideas", "promotions"]) readMetrics(object(sections[section]), [section]);
   if (!metrics.length) throw new Error();
+  function readRowCoverage(key: string, value: unknown): RowCoverage {
+    const item = object(value);
+    const rows = count(item.rows);
+    const matched = count(item.matched);
+    const unmatched = count(item.unmatched);
+    if (matched + unmatched !== rows) throw new Error();
+    return { key, name: key === "overall" ? "Все таблицы" : title(key), rows, matched, unmatched };
+  }
+  const rowMatches = snapshot.row_match_coverage === undefined ? undefined : object(snapshot.row_match_coverage);
+  const rowMatchCoverage = rowMatches && {
+    overall: readRowCoverage("overall", rowMatches.overall),
+    tables: Object.entries(object(rowMatches.tables)).map(([key, value]) => readRowCoverage(key, value)),
+    byBank: Object.entries(object(rowMatches.by_bank)).map(([key, value]) => readRowCoverage(key, value)),
+  };
+  const unresolvedCoverage = snapshot.unresolved_coverage === undefined ? undefined : (() => {
+    const coverage = object(snapshot.unresolved_coverage);
+    const indicator = (key: string) => {
+      const item = object(coverage[key]);
+      return { value: count(item.count), total: item.total === null ? null : count(item.total) };
+    };
+    return {
+      works: indicator("works"),
+      rows: indicator("rows"),
+      pairs: indicator("pairs"),
+      pairsWithTopics: indicator("pairs_with_topics"),
+      rowsWithTopics: indicator("rows_with_topics"),
+      missingSourceRows: count(coverage.missing_source_rows),
+    };
+  })();
+  const evidence = snapshot.evidence_coverage === undefined ? undefined : object(snapshot.evidence_coverage);
+  const evidenceCoverage = evidence && {
+    deferred: count(evidence.deferred_recovery_candidates),
+    tables: Object.entries(object(evidence.tables)).map(([key, value]) => {
+      const table = object(value);
+      const statuses = object(table.works_by_status);
+      return {
+        key, name: title(key), rows: count(table.rows), excluded: count(table.excluded),
+        restored: table.restored === undefined ? 0 : count(table.restored),
+        total: count(table.works_total), withRows: count(statuses.complete) + count(statuses.partial),
+        withoutRows: count(statuses.not_reviewed) + count(statuses.missing),
+        unreadable: count(statuses.unreadable), invalid: count(statuses.invalid),
+        fields: Object.entries(object(table.fields)).map(([field, value]) => {
+          const counts = object(value);
+          return { field, name: fieldLabels[field] ?? field, missing: count(counts.missing), protected: count(counts.protected) };
+        }),
+      };
+    }),
+  };
 
   const byBank = object(sections.benchmark).by_bank;
   const bankExclusivity = byBank === undefined ? [] : Object.entries(object(byBank)).map(([bank, value]) => {
@@ -116,7 +198,7 @@ export function parseReportSnapshot(value: unknown) {
     const categories = data.exclusive_problem_ids === undefined ? [] : list(data.exclusive_problem_ids);
     return {
       bank: title(bank), rows: count(problems.denominator),
-      unresolved: list(problems.unresolved_row_ids).length,
+      unresolved: unresolvedCount(problems),
       categories: categories.map(id => title(text(id))).sort((a, b) => a.localeCompare(b, "ru")),
     };
   });
@@ -135,7 +217,8 @@ export function parseReportSnapshot(value: unknown) {
       const metric = text(row.metric);
       return {
         rowId, group, groupLabel: title(group), metric, metricLabel: title(metric), ...evidenceLinks.get(rowId),
-        status: topicStatuses[status],
+        status: typeof row.review_reason === "string" && Object.hasOwn(reviewReasons, row.review_reason)
+          ? reviewReasons[row.review_reason] : topicStatuses[status],
         topics: list(row.topics).map(value => {
           const topic = object(value);
           return { name: text(topic.topic), quote: text(topic.quote), slide: count(topic.slide) };
@@ -156,7 +239,7 @@ export function parseReportSnapshot(value: unknown) {
     rosterVersion: typeof source.roster_version === "string" ? source.roster_version : undefined,
     glossaryVersion: typeof source.glossary_version === "string" ? source.glossary_version : undefined,
     ...parseReportParticipation(snapshot.participation),
-    metrics, diagnostics, bankExclusivity,
+    metrics, diagnostics, bankExclusivity, evidenceCoverage, rowMatchCoverage, unresolvedCoverage,
   };
 }
 

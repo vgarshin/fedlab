@@ -51,10 +51,13 @@ class TopicResponse(BaseModel):
     cases: list[TopicDecision]
 
 
-def topic_cases(table_metrics: dict, rows: Mapping[str, WorkRow]) -> list[TopicCase]:
+def topic_cases(table_metrics: dict, rows: Mapping[str, WorkRow], *,
+                primary_mechanisms: bool = False) -> list[TopicCase]:
     entries = []
     for group, measures in _METRICS.items():
         for metric, fields in measures.items():
+            if primary_mechanisms and metric == "mechanisms":
+                fields = ("uniqueness",)
             for row_id in table_metrics[group][metric]["unresolved_row_ids"]:
                 evidence = rows[row_id].evidence
                 values = {field: value for field in fields if (value := evidence.fields.get(field)) and value.text.strip()}
@@ -116,3 +119,34 @@ def with_topic_diagnostics(snapshot: dict, cases: list[dict], *, model: str) -> 
         "source_snapshot_id": snapshot["snapshot_id"], "model": model, "cases": cases,
     }
     return {**amended, "snapshot_id": hash_obj(amended)}
+
+
+def unresolved_coverage(snapshot: dict) -> dict | None:
+    """Reconcile the diagnostic counters with the primary metric denominators."""
+    diagnostics = snapshot.get("unresolved_topics")
+    if diagnostics is None:
+        return None
+
+    def counts(count: int, total: int | None) -> dict:
+        return {"count": count, "total": total}
+
+    cases = {(item["group"], item["metric"], item["row_id"]): item
+             for item in diagnostics["cases"]}
+    links = {item["row_id"]: item["team_id"] for item in snapshot.get("evidence_links", ())}
+    row_ids = {row_id for _, _, row_id in cases}
+    work_ids = {links[row_id] for row_id in row_ids if links.get(row_id) is not None}
+    missing_links = sum(links.get(row_id) is None for row_id in row_ids)
+    with_topics = [key for key, item in cases.items() if item["topics"]]
+    metrics = snapshot["table_metrics"]
+    denominators = [metrics.get(group, {}).get(metric, {}).get("denominator")
+                    for group, keys in _METRICS.items() for metric in keys]
+    pair_total = sum(denominators) if all(value is not None for value in denominators) else None
+    row_total = snapshot["source"].get("evidence_rows")
+    return {
+        "works": counts(len(work_ids), snapshot["participation"]["works"]),
+        "rows": counts(len(row_ids), row_total),
+        "pairs": counts(len(cases), pair_total),
+        "pairs_with_topics": counts(len(with_topics), pair_total),
+        "rows_with_topics": counts(len({row_id for _, _, row_id in with_topics}), row_total),
+        "missing_source_rows": missing_links,
+    }

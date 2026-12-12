@@ -38,25 +38,26 @@ def redact_evidence(rows, team_names: set[str], worksheet: bytes | None) -> dict
 def taxonomy_sample(rows, team_names: set[str], worksheet: bytes | None) -> list[dict]:
     redacted = redact_evidence(rows, team_names, worksheet)
     by_aspect = defaultdict(list)
-    for record in build_corpus(redacted):
+    for record in build_corpus(redacted, primary_mechanisms=True):
         if len(record.text) <= 400 and "[скрыто]" not in record.text:
             by_aspect[record.aspect].append(record)
     sample = []
-    for records in by_aspect.values():
+    for aspect, records in by_aspect.items():
+        count_limit, byte_limit = (16, 5000) if aspect == "mechanism" else (8, 2500)
         ranked = sorted(records, key=lambda row: (-len(row.row_ids), row.evidence_id))
         work_ids = {row.evidence_id: {rows[key].work_id for key in row.row_ids} for row in ranked}
         seen = set()
         remaining = list(ranked)
         selected = 0
         size = 0
-        while remaining and selected < 8:
+        while remaining and selected < count_limit:
             index = 0 if selected < 2 else max(
                 range(len(remaining)), key=lambda i: len(work_ids[remaining[i].evidence_id] - seen),
             )
             record = remaining.pop(index)
             entry = {"evidence_id": record.evidence_id, "aspect": record.aspect, "text": record.text}
             entry_size = len(json.dumps(entry, ensure_ascii=False).encode()) + 2
-            if size + entry_size > 2500:
+            if size + entry_size > byte_limit:
                 continue
             sample.append(entry)
             seen.update(work_ids[record.evidence_id])

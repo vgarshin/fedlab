@@ -1,6 +1,9 @@
 import pytest
 
-from core.report.unresolved import TopicCase, TopicDecision, topic_diagnostics, validate_topic_response, with_topic_diagnostics
+from core.report.metrics import BenchmarkRow, WorkCoverage, calculate_table_metrics
+from core.report.unresolved import (
+    TopicCase, TopicDecision, topic_diagnostics, unresolved_coverage, validate_topic_response, with_topic_diagnostics,
+)
 
 CASE = TopicCase("u1", "benchmark", "problems", "row", {"problem": "Нет лимита\nрасходов"}, {"problem": 4})
 
@@ -36,3 +39,26 @@ def test_topic_response_requires_all_cases_and_leaves_metrics_intact():
     amended = with_topic_diagnostics(snapshot, topic_diagnostics([CASE], decisions), model="model")
     assert amended["table_metrics"] == snapshot["table_metrics"]
     assert amended["snapshot_id"] != snapshot["snapshot_id"]
+
+
+def test_diagnostic_coverage_reconciles_distinct_works_rows_and_pairs():
+    rows = [BenchmarkRow("row", "work"), BenchmarkRow("other", "work")]
+    causes = TopicCase("u2", "benchmark", "causes", "row", {}, {})
+    other = TopicCase("u3", "benchmark", "problems", "other", {}, {})
+    proposed = TopicDecision(id="u1", status="topics", topics=[
+        {"topic": "Контроль расходов", "field": "problem", "quote": "лимита расходов"},
+    ])
+    payload = {
+        "snapshot_id": "base", "source": {"evidence_rows": 2}, "participation": {"works": 4},
+        "table_metrics": calculate_table_metrics([WorkCoverage("work", "partial", "missing", "missing")], rows, [], []),
+        "evidence_links": [{"row_id": "row", "team_id": 45}],
+    }
+    amended = with_topic_diagnostics(payload, topic_diagnostics([CASE, causes, other], {"u1": proposed}), model="model")
+    assert unresolved_coverage(amended) == {
+        "works": {"count": 1, "total": 4},
+        "rows": {"count": 2, "total": 2},
+        "pairs": {"count": 3, "total": 6},
+        "pairs_with_topics": {"count": 1, "total": 6},
+        "rows_with_topics": {"count": 1, "total": 2},
+        "missing_source_rows": 1,
+    }

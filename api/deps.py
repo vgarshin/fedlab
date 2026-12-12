@@ -104,6 +104,15 @@ async def require_admin(user: CurrentUser) -> User:
 Admin = Annotated[User, Depends(require_admin)]
 
 
+async def require_session_user(user: CurrentUser) -> User:
+    if getattr(user, "auth_via", "session") == "key":
+        raise HTTPException(403, "Browser login required")
+    return user
+
+
+SessionUser = Annotated[User, Depends(require_session_user)]
+
+
 async def require_session_admin(user: CurrentUser) -> User:
     """Key management needs a logged-in admin: a leaked key must not be able to mint more keys."""
     if user.role != "admin" or getattr(user, "auth_via", "session") == "key":

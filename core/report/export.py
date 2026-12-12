@@ -1,7 +1,6 @@
 """Render the same Report snapshot as Russian-language XLSX and DOCX files."""
 
 from collections import Counter
-from itertools import chain
 from pathlib import Path
 from typing import BinaryIO
 
@@ -10,6 +9,9 @@ from docx.shared import Pt
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+
+from core.report.metrics import row_match_coverage
+from core.report.unresolved import unresolved_coverage
 
 _LABELS = {
     "benchmark": "Таблица 1 · Сравнение банков", "ideas": "Таблица 2 · Новые продукты",
@@ -45,6 +47,26 @@ _TOPIC_STATUSES = {
     "missing_source": "Исходное значение отсутствует",
     "not_assessed": "Тема не подтверждена",
 }
+_FIELDS = {
+    "bank": "Банк", "product_type": "Тип продукта", "problem": "Проблема", "cause": "Причина",
+    "age": "Возраст", "uniqueness": "Уникальность продукта", "promotion": "Суть акции",
+    "channel": "Канал", "goal": "Цель",
+}
+_EXCLUSION_REASONS = {
+    "new_product_columns": "Колонки таблицы новых продуктов",
+    "benchmark_columns": "Колонки таблицы сравнения банков",
+    "promotion_columns": "Колонки таблицы акций",
+    "summary_reference": "Выводы или связки со ссылками на исходные таблицы",
+    "aggregated_comparison": "Обобщены несколько продуктов и причин",
+}
+_REVIEW_REASONS = {
+    "feature_only": "Описана функция продукта", "downstream_effect": "Описано последствие",
+    "desired_result_only": "Описан желаемый результат", "protected_source": "Исходное значение скрыто",
+    "balance_calculation_without_threshold": "Описан расчёт без порога",
+    "nonfinancial_threshold": "Описан нефинансовый барьер",
+    "activation_without_lock": "Описана активация без ограничения замены",
+    "random_category_is_separate": "Описан случайный выбор категории",
+}
 
 
 def _rankings(node, path=()):
@@ -56,11 +78,24 @@ def _rankings(node, path=()):
             yield from _rankings(value, (*path, key))
 
 
+def _unresolved_count(metric: dict) -> int:
+    if "unresolved_count" in metric:
+        return metric["unresolved_count"]
+    return len(metric["unresolved_row_ids"])
+
+
+def _report_status(snapshot: dict) -> str:
+    if snapshot.get("status") == "results" or snapshot["source"].get("finalized_from_snapshot"):
+        return "Готовый отчёт"
+    return "Внутренний черновик"
+
+
 def _report_data(snapshot: dict) -> tuple[dict, dict]:
     source, participation, classified = (snapshot[key] for key in ("source", "participation", "classification"))
     labels = {**_LABELS, **{category["id"]: category["name"] for category in snapshot["taxonomy"]["categories"]}}
+    definitions = {category["id"]: category.get("definition", "") for category in snapshot["taxonomy"]["categories"]}
     overview = [
-        ("Статус", "Внутренний черновик"), ("Идентификатор снимка", snapshot["snapshot_id"]),
+        ("Статус", _report_status(snapshot)), ("Идентификатор снимка", snapshot["snapshot_id"]),
         ("Номер проверки", source["run_id"]), ("Команды в выборке отчёта", participation["teams"]),
         ("Представленные работы", participation["works"]),
         ("Участники, сопоставленные с ведомостью", participation["coverage"]["distinct_linked_students"]),
@@ -81,7 +116,8 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
         overview.append(("Классификация", "По точным соответствиям; остальные формулировки не сопоставлены"))
     if source.get("classification_mode") == "semantic":
         overview.append(("Классификация", "По смыслу с утверждёнными категориями"))
-        overview.append(("Версия утверждённых категорий", source["taxonomy_job_id"]))
+        if source.get("taxonomy_job_id"):
+            overview.append(("Версия утверждённых категорий", source["taxonomy_job_id"]))
     if source.get("participation_basis") in {"worksheet_only", "inventory_only"}:
         status = ("Нет данных о составах команд в ведомости Moodle" if source.get("roster_version")
                   else "Версия реестра вузов не подключена")
@@ -95,20 +131,20 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
     rankings, coverage = [], []
     for path, metric in _rankings(snapshot["table_metrics"]):
         title = " / ".join(labels.get(part, part) for part in path)
-        unresolved = len(metric["unresolved_row_ids"])
+        unresolved = _unresolved_count(metric)
         coverage.append((title, metric["denominator"], unresolved))
         for row in metric["ranking"]:
             share = row["share_pct"]
-            rankings.append((title, row["rank"], labels[row["id"]], row["count"], metric["denominator"],
+            rankings.append((title, row["rank"], labels[row["id"]], definitions.get(row["id"], ""), row["count"], metric["denominator"],
                              share / 100 if share is not None else None, unresolved))
     example = snapshot["table_metrics"]["benchmark"]["product_types"]
     method = list(_METHOD)
     if example["ranking"]:
         first = example["ranking"][0]
         share = f'{first["share_pct"]:.2f}'.replace(".", ",")
-        method.append(f'Пример из пилота. «{labels[first["id"]]}» отмечена в {first["count"]} из '
+        method.append(f'Пример расчёта. «{labels[first["id"]]}» отмечена в {first["count"]} из '
                       f'{example["denominator"]} строк сравнения банков. Доля составляет {share} %. '
-                      f'Тип продукта не определён для {len(example["unresolved_row_ids"])} строк.')
+                      f'Тип продукта не определён для {_unresolved_count(example)} строк.')
     sheets = {
         "Сводка": (("Показатель", "Значение"), overview),
         "Методика": (("Как читать отчёт",), [(line,) for line in method]),
@@ -120,20 +156,101 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
         "Федеральные округа": (("Федеральный округ", "Команды", "Работы", "Вузы", "Участники"),
                               [tuple(row[key] for key in ("district", "teams", "works", "universities", "students"))
                                for row in participation["federal_districts"]]),
-        "Рейтинги": (("Показатель", "Место", "Категория", "Строк с категорией", "Всего строк в группе",
+        "Рейтинги": (("Показатель", "Место", "Категория", "Определение", "Строк с категорией", "Всего строк в группе",
                       "Доля строк в группе", "Несопоставленные строки"), rankings),
         "Охват показателей": (("Показатель", "Всего строк в группе", "Несопоставленные строки"), coverage),
     }
+    matches = snapshot.get("row_match_coverage") or row_match_coverage(snapshot["table_metrics"])
+    if matches:
+        method.append("Строка входит в минимальный охват, если она сопоставлена хотя бы по одному основному показателю. "
+                      "Каждая проверенная строка учитывается один раз. Предварительные темы в расчёт не входят.")
+        groups = [("Все таблицы", matches["overall"]), *[(labels[group], item) for group, item in matches["tables"].items()],
+                  *[(labels[bank], item) for bank, item in matches["by_bank"].items()]]
+        sheets["Минимальный охват"] = (
+            ("Группа", "Всего строк", "Сопоставлены хотя бы раз", "Без совпадений", "Охват"),
+            [(name, item["rows"], item["matched"], item["unmatched"],
+              item["matched"] / item["rows"] if item["rows"] else None) for name, item in groups],
+        )
+    if evidence := snapshot.get("evidence_coverage"):
+        overview.append(("Кандидаты на дополнительный разбор", evidence["deferred_recovery_candidates"]))
+        method.append("Проверенные исключения удалены из знаменателей. Сохранившиеся строки с пустыми и скрытыми "
+                      "полями входят в знаменатели. Кандидат на дополнительный разбор — сочетание работы, слайда "
+                      "и таблицы. Количество кандидатов не равно числу пропущенных строк.")
+        data = evidence["tables"]
+        sheets["Охват извлечения"] = (
+            ("Таблица", "Всего работ", "Работ со строками", "Без проверенных строк", "Нечитаемых",
+             "С ошибкой разбора", "Строк в рейтингах", "Исключено строк", "Восстановлено строк"),
+            [(labels[group], item["works_total"], item["works_by_status"]["partial"] + item["works_by_status"]["complete"],
+              item["works_by_status"]["not_reviewed"] + item["works_by_status"]["missing"],
+              item["works_by_status"]["unreadable"], item["works_by_status"]["invalid"], item["rows"], item["excluded"],
+              item.get("restored", 0))
+             for group, item in data.items()],
+        )
+        sheets["Охват полей"] = (
+            ("Таблица", "Исходное поле", "Строк", "Пустых", "Скрытых"),
+            [(labels[group], _FIELDS[field], item["rows"], counts["missing"], counts["protected"])
+             for group, item in data.items() for field, counts in item["fields"].items()],
+        )
+        example_counts, evidence_examples = [], []
+        for path, metric in _rankings(snapshot["table_metrics"]):
+            if len(path) != 2:
+                continue
+            title = " / ".join(labels[part] for part in path)
+            for entry in metric["ranking"]:
+                if "example_count" in entry:
+                    name = labels[entry["id"]]
+                    example_counts.append((title, name, entry["example_count"], entry["available_examples"]))
+                    evidence_examples.extend((title, name, example["team_id"], example["slide"],
+                                              example["row_id"], example.get("product_type", ""), example["text"])
+                                             for example in entry.get("examples", ()))
+        if example_counts:
+            sheets["Охват примеров"] = (("Показатель", "Категория", "Отобрано", "Доступно"), example_counts)
+        if evidence_examples:
+            sheets["Примеры категорий"] = (
+                ("Показатель", "Категория", "Команда", "Слайд", "Строка", "Тип продукта", "Фрагмент источника"),
+                evidence_examples,
+            )
+    if exclusions := snapshot.get("evidence_exclusions"):
+        sheets["Исключённые строки"] = (
+            ("Таблица", "Команда", "Слайд", "Строка", "Причина исключения"),
+            [(row["table"], row["team_id"], row["slide"], row["row_id"], _EXCLUSION_REASONS[row["reason"]])
+             for row in exclusions],
+        )
+    mechanisms = sorted(snapshot["table_metrics"]["ideas"]["mechanisms"]["ranking"],
+                        key=lambda row: (-row.get("work_count", 0), labels[row["id"]]))
+    if any("work_count" in row for row in mechanisms):
+        sheets["Механики новых продуктов"] = (
+            ("Категория", "Определение", "Механики", "Работ с категорией", "Продуктов с категорией"),
+            [(labels[row["id"]], definitions[row["id"]], "\n".join(row["mechanisms"]), row["work_count"], row["count"])
+             for row in mechanisms],
+        )
+        examples = [(labels[row["id"]], example["row_id"], "Да" if rank <= 5 else "", example["text"])
+                    for row in mechanisms for rank, example in enumerate(row.get("examples", ()), start=1)]
+        if examples and "Примеры категорий" not in sheets:
+            sheets["Примеры механик"] = (("Категория", "Строка", "Показательный", "Уникальность продукта"), examples)
+    if "mechanism_decisions" in snapshot:
+        reasons = {
+            "matched": "Функция подтверждена", "category_gap": "Нет подходящей категории",
+            "ambiguous": "Основная функция неоднозначна", "insufficient_evidence": "Функция не описана",
+            "missing_source": "Поле отсутствует", "protected_source": "Текст скрыт",
+            "not_processed": "Решение не получено",
+        }
+        teams = {link["row_id"]: link["team_id"] for link in snapshot.get("evidence_links", ())}
+        sheets["Основания по механикам"] = (
+            ("Строка", "Команда", "Слайд", "Категория", "Основание", "Цитата"),
+            [(item["row_id"], teams.get(item["row_id"]), item["slide"], labels.get(item["category_id"], ""),
+              reasons[item["reason"]], item["quote"]) for item in snapshot["mechanism_decisions"]],
+        )
     exclusive = []
     for bank, data in snapshot["table_metrics"]["benchmark"].get("by_bank", {}).items():
         ids = data.get("exclusive_problem_ids", [])
         names = sorted(labels[category] for category in ids)
         problems = data["problems"]
-        exclusive.append((labels[bank], problems["denominator"], len(problems["unresolved_row_ids"]),
+        exclusive.append((labels[bank], problems["denominator"], _unresolved_count(problems),
                           ", ".join(names) or "—"))
     if exclusive:
         sheets["Проблемы одного банка"] = (
-            ("Банк", "Всего строк", "Несопоставленные строки", "Категории, отмеченные только у этого банка"),
+            ("Банк", "Всего строк", "Без категории проблемы", "Категории, отмеченные только у этого банка"),
             exclusive,
         )
         method.append("Проблемы одного банка — категории, отмеченные только у этого банка в проверенных "
@@ -147,7 +264,7 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
             for topic in topics:
                 frequencies[metric, topic["topic"]] += 1
             diagnostics.append((
-                metric, case["row_id"], _TOPIC_STATUSES[case["status"]],
+                metric, case["row_id"], _REVIEW_REASONS.get(case.get("review_reason"), _TOPIC_STATUSES[case["status"]]),
                 topics[0]["topic"] if topics else "—",
                 " · ".join(topic["topic"] for topic in topics[1:]) or "—",
                 " · ".join(f'Слайд {topic["slide"]}: «{" ".join(topic["quote"].split())}»'
@@ -166,6 +283,26 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
             ("Показатель", "Предварительная тема", "Строк с темой"),
             [(metric, topic, count) for (metric, topic), count in
              sorted(frequencies.items(), key=lambda item: (-item[1], item[0]))],
+        )
+        coverage = unresolved_coverage(snapshot)
+        indicators = {
+            "works": "Работы хотя бы с одним несопоставлением",
+            "rows": "Строки хотя бы с одним несопоставлением",
+            "pairs": "Несопоставленные пары «строка × показатель»",
+            "pairs_with_topics": "Несопоставленные пары с предложенной темой",
+            "rows_with_topics": "Строки с предложенной темой",
+        }
+        values = []
+        for key, title in indicators.items():
+            count, total = coverage[key]["count"], coverage[key]["total"]
+            detail = ""
+            if key == "works" and coverage["missing_source_rows"]:
+                detail = (f'Нижняя граница. Строк без связи с работой: {coverage["missing_source_rows"]}.'
+                          if count else "Связь с работами не определена.")
+            ratio = count / total if total and count <= total and not (detail and not count) else None
+            values.append((title, count, total, ratio, detail))
+        sheets["Несопоставленные показатели"] = (
+            ("Показатель", "Количество", "Знаменатель", "Доля", "Примечание"), values,
         )
     sheets["Методика"] = (("Как читать отчёт",), [(line,) for line in method])
     return sheets, labels
@@ -194,7 +331,11 @@ def export_xlsx(snapshot: dict, path: Path | BinaryIO) -> None:
                 if isinstance(cell.value, str):
                     cell.data_type = "s"
             if title == "Рейтинги":
-                sheet.cell(sheet.max_row, 6).number_format = "0.00%"
+                sheet.cell(sheet.max_row, 7).number_format = "0.00%"
+            if title == "Минимальный охват":
+                sheet.cell(sheet.max_row, 5).number_format = "0.00%"
+            if title == "Несопоставленные показатели":
+                sheet.cell(sheet.max_row, 4).number_format = "0.00%"
         for cell in sheet[1]:
             cell.font = Font(bold=True, color="FFFFFF")
             cell.fill = PatternFill("solid", fgColor="174A76")
@@ -210,7 +351,8 @@ def export_xlsx(snapshot: dict, path: Path | BinaryIO) -> None:
             for row in sheet.iter_rows(min_row=2, max_col=1):
                 row[0].alignment = Alignment(wrap_text=True, vertical="top")
                 sheet.row_dimensions[row[0].row].height = 55
-        if title == "Неструктурированные темы":
+        if title in {"Неструктурированные темы", "Рейтинги", "Механики новых продуктов", "Примеры механик",
+                     "Основания по механикам", "Примеры категорий", "Исключённые строки"}:
             for row in sheet.iter_rows(min_row=2):
                 for cell in row:
                     cell.alignment = Alignment(wrap_text=True, vertical="top")
@@ -220,9 +362,13 @@ def export_xlsx(snapshot: dict, path: Path | BinaryIO) -> None:
 def export_docx(snapshot: dict, path: Path | BinaryIO) -> None:
     sheets, labels = _report_data(snapshot)
     doc = Document()
+    for name, size in (("Normal", 10), ("Title", 16), ("Heading 1", 14)):
+        style = doc.styles[name]
+        style.font.name = "Arial"
+        style.font.size = Pt(size)
     doc.add_heading("Аналитический отчёт" if snapshot["source"].get("classification_mode") in {"exact_aliases", "semantic"}
                     else "Пилотный аналитический отчёт", 0)
-    doc.add_paragraph("Внутренний черновик · Федеральная лаборатория бизнес-решений")
+    doc.add_paragraph(f"{_report_status(snapshot)} · Федеральная лаборатория бизнес-решений")
 
     def add_table(title, headers, rows):
         doc.add_heading(title, 1)
@@ -242,6 +388,18 @@ def export_docx(snapshot: dict, path: Path | BinaryIO) -> None:
                 doc.add_paragraph(text)
         else:
             add_table(title, headers, rows)
+    if "Минимальный охват" in sheets:
+        headers, rows = sheets["Минимальный охват"]
+        add_table("Минимальный охват", headers, [
+            (*row[:4], f"{row[4]:.2%}".replace(".", ",") if row[4] is not None else "—") for row in rows
+        ])
+    if "Несопоставленные показатели" in sheets:
+        headers, rows = sheets["Несопоставленные показатели"]
+        add_table("Несопоставленные показатели", headers, [
+            (title, count, total if total is not None else "—",
+             f"{ratio:.2%}".replace(".", ",") if ratio is not None else "—", detail)
+            for title, count, total, ratio, detail in rows
+        ])
     tables = snapshot["table_metrics"]
     for title, metric in (
         ("Типы продуктов в сравнении банков", tables["benchmark"]["product_types"]),
@@ -254,25 +412,19 @@ def export_docx(snapshot: dict, path: Path | BinaryIO) -> None:
             for row in metric["ranking"][:5]
         ]
         add_table(title, ("Категория", "Строк с категорией", "Всего строк", "Доля"), rows)
-        doc.add_paragraph(f'Несопоставленные строки по показателю: {len(metric["unresolved_row_ids"])}.')
-    for title in ("Охват показателей", "Проблемы одного банка"):
+        doc.add_paragraph(f'Несопоставленные строки по показателю: {_unresolved_count(metric)}.')
+    for title in ("Охват извлечения", "Охват полей", "Охват показателей", "Проблемы одного банка",
+                  "Механики новых продуктов", "Охват примеров", "Примеры категорий", "Примеры механик",
+                  "Основания по механикам"):
         if title in sheets:
             add_table(title, *sheets[title])
     headers, rows = sheets["Рейтинги"]
     add_table("Полные рейтинги", headers, [
-        (*row[:5], f"{row[5]:.2%}".replace(".", ",") if row[5] is not None else "—", row[6])
+        (*row[:6], f"{row[6]:.2%}".replace(".", ",") if row[6] is not None else "—", row[7])
         for row in rows
     ])
     if "Сводка по темам" in sheets:
         headers, rows = sheets["Сводка по темам"]
         add_table("Предварительные темы в несопоставленных строках", headers, rows)
 
-    sizes = {"Title": 16, "Heading 1": 14}
-    cell_paragraphs = (paragraph for table in doc.tables for row in table.rows
-                       for cell in row.cells for paragraph in cell.paragraphs)
-    for paragraph in chain(doc.paragraphs, cell_paragraphs):
-        size = sizes.get(paragraph.style.name, 10)
-        for run in paragraph.runs:
-            run.font.name = "Arial"
-            run.font.size = Pt(size)
     doc.save(path)

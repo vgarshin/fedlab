@@ -12,6 +12,35 @@ from pydantic import BaseModel, ConfigDict, Field
 from core.manifest import hash_obj
 from core.report.extraction import ExtractedRow
 
+MECHANISM_POLICY = "primary_function_v1"
+GROUNDED_MECHANISM_POLICY = "primary_function_v2"
+PRIMARY_MECHANISM_POLICIES = {MECHANISM_POLICY, GROUNDED_MECHANISM_POLICY}
+MECHANISM_EVIDENCE_INSTRUCTIONS = """
+Для mechanism добавь объект "diagnostic". Для совпадения: {"reason":"matched","quote":"точная
+цитата из text с основной функцией"}. Сохраняй исходное написание и не склеивай разные фразы.
+При отсутствии категории верни {"reason":"category_gap","quote":"точная цитата заявленной функции"}.
+При неоднозначной функции верни reason "ambiguous" с точной цитатой.
+Если конкретная функция отсутствует, верни {"reason":"insufficient_evidence"}.
+Для других аспектов diagnostic не заполняй.
+"""
+
+MECHANISM_TAXONOMY_INSTRUCTIONS = """
+Для mechanism анализируй только text из поля «Уникальность продукта». Группируй по задаче клиента:
+что делает функция, для кого и какую задачу решает. Определи одну основную функцию каждой идеи.
+Способы решения одной задачи оставляй внутри одной категории. Назови категорию по назначению
+(2–3 слова по-русски) и дай определение в 1–2 предложениях. Добавляй категорию для обоснованной
+новой задачи. Лимит четырёх укрупнённых категорий не применяется к mechanism.
+"""
+MECHANISM_CLASSIFY_INSTRUCTIONS = """
+Для mechanism text содержит только поле «Уникальность продукта». Выбирай ровно одну категорию
+по ключевой заявленной функции, обычно явно выделенной или первой. Сопоставляй по действию,
+пользователю и его задаче. Если функции или подходящей категории нет, верни unresolved.
+Для сопоставленной записи mechanism добавь поле "mechanisms": ["краткое описание функции"].
+Каждый элемент — 2–5 слов по-русски. Перечисляй только способы реализации основной функции,
+до пяти, без повторов, используя одинаковые формулировки для одинаковых способов.
+Для остальных записей поле mechanisms не заполняй.
+"""
+
 Aspect = Literal["product_type", "problem", "cause", "mechanism", "trigger", "benefit", "channel"]
 
 _ASPECT_FIELDS: dict[int, dict[Aspect, tuple[str, ...]]] = {
@@ -36,7 +65,8 @@ class CorpusRecord:
     context: tuple[tuple[str, str], ...] = ()
 
 
-def build_corpus(rows: Mapping[str, ExtractedRow], *, contextual: bool = False) -> list[CorpusRecord]:
+def build_corpus(rows: Mapping[str, ExtractedRow], *, contextual: bool = False,
+                 primary_mechanisms: bool = False) -> list[CorpusRecord]:
     """Deduplicate equivalent records and retain all contributing row IDs."""
     variants = {}
     contributors = defaultdict(list)
@@ -44,14 +74,15 @@ def build_corpus(rows: Mapping[str, ExtractedRow], *, contextual: bool = False) 
         text = {key: " ".join(value.text.split()) for key, value in row.fields.items() if value}
         for aspect, fields in _ASPECT_FIELDS[row.table].items():
             values = tuple(text.get(field, "") for field in fields)
-            if not any(values):
+            target = text.get("uniqueness", "") if primary_mechanisms and aspect == "mechanism" else "\n".join(filter(None, values))
+            if not target:
                 continue
             context = tuple((field, value) for field in _CONTEXT_FIELDS.get(aspect, ())
                             if (value := text.get(field)) and "[скрыто]" not in value) if contextual else ()
             key = (aspect, tuple(value.casefold() for value in values))
             if context:
                 key += (tuple((field, value.casefold()) for field, value in context),)
-            variants.setdefault(key, ("\n".join(value for value in values if value), context))
+            variants.setdefault(key, (target, context))
             contributors[key].append(row_id)
     return [
         CorpusRecord(hash_obj(key), key[0], text, tuple(contributors[key]), context)
@@ -98,12 +129,21 @@ def validate_taxonomy(response_json: str, corpus: Mapping[str, Aspect]) -> Taxon
     return proposal
 
 
+class MechanismDiagnostic(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    reason: Literal["matched", "category_gap", "ambiguous", "insufficient_evidence"]
+    quote: str | None = Field(default=None, min_length=1, max_length=360)
+
+
 class Classification(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     evidence_id: str
     category_ids: tuple[str, ...]
     unresolved: bool
+    mechanisms: tuple[str, ...] | None = Field(default=None, max_length=5)
+    diagnostic: MechanismDiagnostic | None = None
 
 
 class ClassificationResponse(BaseModel):
@@ -131,7 +171,8 @@ def classification_batches(
 
 
 def validate_classification(response_json: str, taxonomy: Taxonomy,
-                            batch: Mapping[str, Aspect]) -> list[Classification]:
+                            batch: Mapping[str, Aspect], *, primary_mechanisms: bool = False,
+                            mechanism_texts: Mapping[str, str] | None = None) -> list[Classification]:
     response = ClassificationResponse.model_validate_json(response_json)
     category_aspects = {category.id: category.aspect for category in taxonomy.categories}
     seen = set()
@@ -143,6 +184,26 @@ def validate_classification(response_json: str, taxonomy: Taxonomy,
         ids = assignment.category_ids
         if assignment.unresolved == bool(ids) or len(set(ids)) != len(ids):
             raise ValueError("Inconsistent classification decision")
+        if primary_mechanisms:
+            descriptions = assignment.mechanisms or ()
+            if batch[evidence_id] == "mechanism" and ids:
+                normalized = {" ".join(value.casefold().split()) for value in descriptions}
+                if (len(ids) != 1 or not descriptions or len(normalized) != len(descriptions)
+                        or any(not 2 <= len(value.split()) <= 5 for value in descriptions)):
+                    raise ValueError("Invalid primary mechanism decision")
+            elif descriptions:
+                raise ValueError("Unexpected mechanism descriptions")
+        if mechanism_texts is not None:
+            diagnostic = assignment.diagnostic
+            if batch[evidence_id] == "mechanism":
+                if diagnostic is None or bool(ids) != (diagnostic.reason == "matched"):
+                    raise ValueError("Missing or inconsistent mechanism diagnostic")
+                quote = " ".join((diagnostic.quote or "").split())
+                if (diagnostic.reason != "insufficient_evidence" and not quote
+                        or quote and (quote not in mechanism_texts[evidence_id] or "[скрыто]" in quote)):
+                    raise ValueError("Mechanism diagnostic quotation is ungrounded")
+            elif diagnostic is not None:
+                raise ValueError("Unexpected mechanism diagnostic")
         if any(category_aspects.get(category_id) != batch[evidence_id] for category_id in ids):
             raise ValueError("Unknown or mismatched category assignment")
     if seen != batch.keys():

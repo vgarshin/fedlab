@@ -93,7 +93,7 @@ class FakeSemanticProvider(FakeProvider):
             ]}
         elif not self.rejected_topics:
             self.rejected_topics = True
-            result = {"cases": []}
+            raise RuntimeError("Simulated transient provider failure")
         else:
             result = {"cases": [
                 {"id": case["id"], "status": "topics", "topics": [
@@ -151,7 +151,7 @@ async def test_recovery_previews_redacted_text_and_isolates_model_usage(tmp_path
         result = (await client.post(root + "/recoveries", json=start, headers=H)).json()
         assert result["status"] == "queued"
         assert queue.jobs[-1] == ("recover_report_table_job", (result["id"],))
-        changed = await client.put("/api/analytics-model-settings/report_extract", headers=H, json={"model_id": "m1"})
+        changed = await client.put("/api/analytics-model-settings", headers=H, json={"model_id": "m1"})
         assert changed.status_code == 200
         assert not any(p["name"].startswith("report_")
                        for p in (await client.get("/api/playground/options")).json()["prompts"])
@@ -175,6 +175,7 @@ async def test_recovery_previews_redacted_text_and_isolates_model_usage(tmp_path
         assert readiness.status_code == 200
         assert readiness.json()["corpus"]["records"] >= 3
         assert len(readiness.json()["steps"]) == 4
+        assert {step["model_id"] for step in readiness.json()["steps"]} == {"m1"}
         assert len(fake.calls) == 1
 
         taxonomy = FakeTaxonomyProvider()
@@ -246,7 +247,7 @@ async def test_recovery_previews_redacted_text_and_isolates_model_usage(tmp_path
         assert resume.status_code == 202, resume.text
         await run_semantic_job(state.sessions, semantic, semantic_id)
         incomplete = (await client.get(semantic_url)).json()
-        assert incomplete["error"] == "invalid_response" and incomplete["classified"] > 0
+        assert incomplete["error"] == "provider_error" and incomplete["classified"] > 0
         assert incomplete["snapshot_id"] is None
         calls_before_retry = len(semantic.calls)
         resume = await client.post(f"{semantic_url}/{semantic_id}/retry", headers=H)
@@ -308,10 +309,12 @@ async def test_recovery_previews_redacted_text_and_isolates_model_usage(tmp_path
 
 
         pipeline_url = root + "/pipeline"
-        above_cap = await client.post(pipeline_url, json={"cap_rub": 1001}, headers=H)
+        above_cap = await client.post(pipeline_url, json={"cap_rub": 1501}, headers=H)
         assert above_cap.status_code == 422
         queued = await client.post(pipeline_url, json={"cap_rub": 1000}, headers=H)
         assert queued.status_code == 202
+        changed = await client.put("/api/analytics-model-settings", headers=H, json={"model_id": DEFAULT_MODEL})
+        assert changed.status_code == 200
         repeat = await client.post(pipeline_url, json={"cap_rub": 70}, headers=H)
         assert repeat.json()["id"] == queued.json()["id"] and repeat.json()["cap_rub"] == 1000
         # The worker advances independently of any browser polling.
@@ -347,4 +350,6 @@ async def test_recovery_previews_redacted_text_and_isolates_model_usage(tmp_path
             pipeline_row = await db.get(ReportPipeline, run_id)
             semantic_row = await db.get(ReportSemanticJob, pipeline_row.progress["semantic_id"])
             assert semantic_row.inputs["cap_rub"] == 1000
+            assert pipeline_row.progress["model"]["id"] == "m1"
+            assert {config["model"]["id"] for config in semantic_row.inputs["configs"].values()} == {"m1"}
         assert all('"cases"' in call["messages"][1]["content"] for call in pipeline_provider.calls[calls_before_resume:])

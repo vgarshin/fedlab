@@ -45,7 +45,7 @@ export default function ManualPage({ me }: { me: Me }) {
       </div>
       <p className="muted">{view === "admin" ? "You are reading the administrator version." : "You are reading the viewer version."} / {view === "admin" ? "Вы читаете версию для администратора." : "Вы читаете версию для наблюдателя."}</p>
 
-      {view === "admin" && <p><a href="#report-manual">Report manual · Инструкция по вкладке Report</a></p>}
+      {view === "admin" && <p><a href="#report-manual">Report manual · Инструкция по отчёту</a></p>}
       <div className="man-head"><span>English</span><span>Русский</span></div>
 
       <Row title={intro.title} en={paras(intro.text.en)} ru={paras(intro.text.ru)} />
@@ -65,8 +65,8 @@ export default function ManualPage({ me }: { me: Me }) {
         en={<ol>{workflow[view].map((s, i) => <li key={i}>{s.en}</li>)}</ol>} ru={<ol>{workflow[view].map((s, i) => <li key={i}>{s.ru}</li>)}</ol>} />
       {view === "admin" && <section id="report-manual">
         <Row title={reportManualTitle}
-          en={<><p>Report analyses the content and participation of an existing grading run. Analytics shows grading statistics.</p><Go to="/reports">Open Report</Go></>}
-          ru={<><p>Вкладка Report анализирует содержание работ и участие в выбранном запуске. Вкладка Analytics показывает статистику оценивания.</p><Go to="/reports">Открыть Report</Go></>} />
+          en={<><p>In Analytics, the report below the grading statistics analyses submission content and participation for an existing run.</p><Go to="/analytics#report">Open Report</Go></>}
+          ru={<><p>В Analytics под статистикой оценивания находится раздел «Аналитический отчёт». Он анализирует содержание работ и участие в выбранном запуске.</p><Go to="/analytics#report">Открыть отчёт</Go></>} />
         {reportManual.map(section => {
           const content = (items: string[]) => section.ordered
             ? <ol>{items.map(item => <li key={item}>{item}</li>)}</ol>

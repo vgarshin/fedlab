@@ -27,6 +27,18 @@ _HEADER = {
     3: {"promotion": ("суть акции",), "channel": ("канал",), "goal": ("цель акции", "цели акции")},
 }
 _TABLE_REFERENCE = re.compile(r"\bтаблиц[аы]?\s*№?\s*([123])\b")
+_NUMBERED_TABLE_HEADING = re.compile(r"^\s*([123])\s+таблица\b")
+_DEPENDENT_REFERENCE = re.compile(
+    r"\b(?:по\s+(?:данным|итогам)|на\s+основе|(?:со\s+ссылкой\s+)?на\s+№?\s*строк\w*\s+(?:из\s+)?|связь\s+с|из)"
+    r"\s*таблиц(?:[ыеау]|ей)?\s*№?\s*([123])\b"
+)
+_SUMMARY_TITLE = re.compile(r"\b(?:системные выводы|выводы на основе таблиц|итоги\s*:|логика решения\s*:)")
+_TABLE_COLUMNS = {
+    1: (r"\bбанк\b", r"тип продукта|продукт\s*/\s*сервис", r"незакрытая потребность|проблема продукта",
+        r"причина|почему сохраняется"),
+    2: (r"тип продукта", r"возраст|целевой подсегмент", r"уникальность", r"ключевые условия|обоснование идеи"),
+    3: (r"суть акции", r"канал\w* продвижения", r"цел[ьи](?: акции)?\b"),
+}
 
 
 def _normalize(value: str | None) -> str:
@@ -47,6 +59,20 @@ def _columns(row: list[str | None], table: int) -> dict[str, int] | None:
     return columns if len(set(columns.values())) == len(columns) else None
 
 
+def _column_tables(text: str) -> set[int]:
+    return {table for table, patterns in _TABLE_COLUMNS.items()
+            if all(re.search(pattern, text) for pattern in patterns)}
+
+
+def _candidate_tables(text: str, heading: str, confirmed: set[int], detected: set[int]) -> set[int]:
+    # References inside justification columns and conclusion headings can mention
+    # tables that are not on the slide. A grid or independent columns win.
+    if _SUMMARY_TITLE.search(heading):
+        return confirmed
+    referenced = {int(match) for match in _DEPENDENT_REFERENCE.findall(text)}
+    return (detected - (referenced - confirmed) if confirmed else detected) | confirmed
+
+
 def scan_pdf(pdf: bytes, team_id: int) -> dict:
     """Keep row and slide coordinates distinct from unverified interpretations."""
     slides = []
@@ -55,9 +81,18 @@ def scan_pdf(pdf: bytes, team_id: int) -> dict:
         for page in doc:
             number = page.number + 1
             text = _normalize(page.get_text())
+            heading = _normalize(page.get_text(clip=fitz.Rect(
+                page.rect.x0, page.rect.y0, page.rect.x1, page.rect.y0 + page.rect.height * .25,
+            )))
             types = {int(match) for match in _TABLE_REFERENCE.findall(text)}
             types.update(table for table, fields in _HEADER.items()
                          if all(any(hint in text for hint in hints) for hints in fields.values()))
+            column_tables = _column_tables(text)
+            if (numbered := _NUMBERED_TABLE_HEADING.match(heading)) and {
+                2: "уникальность", 3: "суть акции",
+            }.get(table := int(numbered[1]), "банк") in text:
+                column_tables.add(table)
+            types |= column_tables
             if not types:
                 continue
             structured = set()
@@ -81,7 +116,7 @@ def scan_pdf(pdf: bytes, team_id: int) -> dict:
                         fallback = row[column] if column < len(row) else None
                         cell = cells[column] if column < len(cells) else None
                         original = page.get_text("text", clip=fitz.Rect(cell), sort=True).strip() if cell else ""
-                        from_cells = from_cells and bool(original)
+                        from_cells = from_cells and bool(cell) and (bool(original) or not _normalize(fallback))
                         values[field] = original or fallback
                     if not any(_normalize(value) for value in values.values()):
                         continue
@@ -91,7 +126,9 @@ def scan_pdf(pdf: bytes, team_id: int) -> dict:
                         "slide": number, "box": list(grid.bbox), "fields": values,
                         "all_fields_from_cells": from_cells,
                     })
-            slides.append({"slide": number, "candidate_tables": sorted(types), "structured_tables": sorted(structured)})
+            types = _candidate_tables(text, heading, structured | column_tables, types)
+            if types:
+                slides.append({"slide": number, "candidate_tables": sorted(types), "structured_tables": sorted(structured)})
     return {"schema_version": 1, "slides": slides, "rows": candidates}
 
 

@@ -1,6 +1,6 @@
 import pytest
 
-from core.report.metrics import BenchmarkRow, IdeaRow, PromotionRow, WorkCoverage, calculate_table_metrics
+from core.report.metrics import BenchmarkRow, IdeaRow, PromotionRow, WorkCoverage, calculate_table_metrics, row_match_coverage
 
 
 def test_report_metrics_preserve_evidence_and_denominators():
@@ -63,6 +63,22 @@ def test_empty_cohort_has_unknown_goal_shares():
     metrics = calculate_table_metrics([], [], [], [])
     assert metrics["promotions"]["goals"]["denominator"] == 0
     assert [entry["share_pct"] for entry in metrics["promotions"]["goals"]["ranking"]] == [None] * 3
+
+
+def test_row_match_coverage_counts_each_row_once_on_any_primary_metric():
+    work = WorkCoverage("work", "partial", "partial", "partial")
+    benchmark = [
+        BenchmarkRow("product-only", "work", "vtb", "card"),
+        BenchmarkRow("multi", "work", "vtb", "card", ("fees", "access"), ("limits",)),
+        BenchmarkRow("bank-only", "work", "vtb"),
+        BenchmarkRow("cause-only", "work", None, causes=("limits",)),
+    ]
+    ideas = [IdeaRow("age-only", "work", age_bands=("14–17",)), IdeaRow("idea", "work", mechanisms=("saving",))]
+    promotions = [PromotionRow("goal-only", "work", goals=("retain",)), PromotionRow("unmatched", "work")]
+    matches = row_match_coverage(calculate_table_metrics([work], benchmark, ideas, promotions))
+    assert matches["overall"] == {"rows": 8, "matched": 5, "unmatched": 3}
+    assert matches["tables"]["benchmark"] == {"rows": 4, "matched": 3, "unmatched": 1}
+    assert matches["by_bank"]["vtb"] == {"rows": 3, "matched": 2, "unmatched": 1}
 
 
 def test_report_metrics_reject_unusable_evidence():
