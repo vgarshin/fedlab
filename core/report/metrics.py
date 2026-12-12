@@ -99,8 +99,11 @@ def _coverage(works: Mapping[str, WorkCoverage], table: str) -> dict:
     return {"denominator": len(works), "work_ids_by_status": by_status}
 
 
-def row_match_coverage(table_metrics: Mapping[str, dict]) -> dict | None:
-    """Count each verified row once, with a match in any primary metric."""
+def row_match_coverage(
+    table_metrics: Mapping[str, dict], *, works_total: int | None = None,
+    evidence_links: Sequence[dict] = (),
+) -> dict | None:
+    """Count rows and, when all links are available, works with any primary match."""
     primary = {
         "benchmark": ("product_types", "problems", "causes"),
         "ideas": ("product_types", "mechanisms"),
@@ -112,6 +115,7 @@ def row_match_coverage(table_metrics: Mapping[str, dict]) -> dict | None:
 
     tables = {}
     by_bank = {}
+    matched_rows = set()
     for group, keys in primary.items():
         metrics = [table_metrics.get(group, {}).get(key, {}) for key in keys]
         if any("unresolved_row_ids" not in metric or "denominator" not in metric for metric in metrics):
@@ -121,6 +125,9 @@ def row_match_coverage(table_metrics: Mapping[str, dict]) -> dict | None:
             return None
         unmatched = set.intersection(*(set(metric["unresolved_row_ids"]) for metric in metrics))
         tables[group] = counts(total, len(unmatched))
+        if works_total is not None:
+            matched_rows.update(row_id for metric in metrics for entry in metric["ranking"]
+                                for row_id in entry.get("row_ids", ()))
         if group == "benchmark":
             for bank, item in table_metrics[group].get("by_bank", {}).items():
                 problems = item["problems"]
@@ -128,11 +135,19 @@ def row_match_coverage(table_metrics: Mapping[str, dict]) -> dict | None:
                 rows.update(row_id for category in problems["ranking"] for row_id in category.get("row_ids", ()))
                 if len(rows) == problems["denominator"]:
                     by_bank[bank] = counts(len(rows), len(unmatched & rows))
-    return {
-        "overall": counts(sum(item["rows"] for item in tables.values()), sum(item["unmatched"] for item in tables.values())),
+    overall = counts(sum(item["rows"] for item in tables.values()), sum(item["unmatched"] for item in tables.values()))
+    result = {
+        "overall": overall,
         "tables": tables,
         "by_bank": by_bank,
     }
+    if works_total is not None and len(matched_rows) == overall["matched"]:
+        links = {link["row_id"]: link["team_id"] for link in evidence_links if link.get("team_id") is not None}
+        if matched_rows <= links.keys():
+            matched_works = len({links[row_id] for row_id in matched_rows})
+            if matched_works <= works_total:
+                result["works"] = {"total": works_total, "matched": matched_works, "unmatched": works_total - matched_works}
+    return result
 
 
 def calculate_table_metrics(

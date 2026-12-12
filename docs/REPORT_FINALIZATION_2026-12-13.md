@@ -60,3 +60,16 @@ The release recalculated all rankings and mechanism decisions from 7,521 saved c
 | Rows with a suggested topic | 2,339 | 3,171 | 73.76% |
 
 The five labels and their framed values align within each responsive row. Layout checks covered widths of 1,440, 900 and 390 pixels. The administrator's Excel and Word files include the same five counters. The deployed application source matches commit `d482ada`. The TypeScript production build, 153 automated tests and production health checks passed. The handover uses the saved snapshot and incurred no provider charges.
+
+## Coverage KPIs in the report
+
+The main report opens with four coverage KPIs. It uses the same saved snapshot and the same at-least-one rule in Analytics, Excel and Word. The administrator's individual-metric diagnostics are collapsed below the rankings.
+
+| Primary KPI | Count | Denominator | Share |
+|---|---:|---:|---:|
+| Works with at least one match | 216 | 278 | 77.70% |
+| Works with no match | 62 | 278 | 22.30% |
+| Verified rows with at least one match | 2,849 | 3,171 | 89.85% |
+| Verified rows with no match | 322 | 3,171 | 10.15% |
+
+Of the 62 works with no match, 61 have no verified rows and one has verified rows with no match. The cohort has 217 works with verified evidence and 216 with at least one match.

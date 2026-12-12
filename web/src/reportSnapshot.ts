@@ -151,10 +151,18 @@ export function parseReportSnapshot(value: unknown) {
     return { key, name: key === "overall" ? "Все таблицы" : title(key), rows, matched, unmatched };
   }
   const rowMatches = snapshot.row_match_coverage === undefined ? undefined : object(snapshot.row_match_coverage);
+  const rawWorkMatches = rowMatches?.works === undefined ? undefined : object(rowMatches.works);
+  const workMatches = rawWorkMatches && {
+    total: count(rawWorkMatches.total),
+    matched: count(rawWorkMatches.matched),
+    unmatched: count(rawWorkMatches.unmatched),
+  };
+  if (workMatches && workMatches.matched + workMatches.unmatched !== workMatches.total) throw new Error();
   const rowMatchCoverage = rowMatches && {
     overall: readRowCoverage("overall", rowMatches.overall),
     tables: Object.entries(object(rowMatches.tables)).map(([key, value]) => readRowCoverage(key, value)),
     byBank: Object.entries(object(rowMatches.by_bank)).map(([key, value]) => readRowCoverage(key, value)),
+    works: workMatches,
   };
   const unresolvedCoverage = snapshot.unresolved_coverage === undefined ? undefined : (() => {
     const coverage = object(snapshot.unresolved_coverage);

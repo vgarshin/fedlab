@@ -40,7 +40,9 @@ async def test_snapshot_storage_and_role_scoped_exports(tmp_path):
         url = base + "/" + value["snapshot_id"]
         assert (await client.get(url)).json() == value
         covered = (await client.get(url + "?include_row_coverage=true")).json()
-        assert covered.pop("row_match_coverage")["overall"] == {"rows": 0, "matched": 0, "unmatched": 0}
+        coverage = covered.pop("row_match_coverage")
+        assert coverage["overall"] == {"rows": 0, "matched": 0, "unmatched": 0}
+        assert coverage["works"] == {"total": 0, "matched": 0, "unmatched": 0}
         assert covered == value
         tampered = {**value, "status": "published"}
         assert (await client.post(base, files={"file": ("snapshot.json", json.dumps(tampered))},
@@ -50,6 +52,7 @@ async def test_snapshot_storage_and_role_scoped_exports(tmp_path):
         workbook = load_workbook(io.BytesIO(xlsx.content))
         assert dict(workbook["Сводка"].values)["Идентификатор снимка"] == value["snapshot_id"]
         assert next(workbook["Минимальный охват"].values)[:2] == ("Группа", "Всего строк")
+        assert list(workbook["КПЭ охвата"].values)[1][:3] == ("Работы с хотя бы одним попаданием", 0, 0)
         docx = await client.get(url + "/download/docx")
         assert docx.status_code == 200
         assert Document(io.BytesIO(docx.content)).paragraphs[0].text == "Пилотный аналитический отчёт"
@@ -106,9 +109,12 @@ async def test_snapshot_storage_and_role_scoped_exports(tmp_path):
         viewer_workbook = load_workbook(io.BytesIO(viewer_xlsx.content))
         assert "Неструктурированные темы" not in viewer_workbook.sheetnames
         assert "Минимальный охват" in viewer_workbook.sheetnames
+        assert list(viewer_workbook["КПЭ охвата"].values) == list(workbook["КПЭ охвата"].values)
         viewer_docx = await client.get(ready_url + "/download/docx")
         assert viewer_docx.status_code == 200
-        assert Document(io.BytesIO(viewer_docx.content)).paragraphs[1].text.startswith("Готовый отчёт")
+        doc = Document(io.BytesIO(viewer_docx.content))
+        assert doc.paragraphs[1].text.startswith("Готовый отчёт")
+        assert doc.tables[0].rows[1].cells[0].text == "Работы с хотя бы одним попаданием"
         pipeline = "/api/reports/runs/12/pipeline"
         assert (await client.get(pipeline)).status_code == 403
         assert (await client.post(pipeline, json={"cap_rub": 10}, headers=H)).status_code == 403

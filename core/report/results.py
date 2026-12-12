@@ -50,6 +50,7 @@ def viewer_results(snapshot: dict) -> dict:
     }
     if "evidence_coverage" in snapshot:
         result["evidence_coverage"] = snapshot["evidence_coverage"]
-    if coverage := row_match_coverage(snapshot["table_metrics"]):
+    if coverage := row_match_coverage(snapshot["table_metrics"], works_total=participation["works"],
+                                      evidence_links=snapshot.get("evidence_links", ())):
         result["row_match_coverage"] = coverage
     return result

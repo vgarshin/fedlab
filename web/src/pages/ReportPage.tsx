@@ -942,8 +942,8 @@ function UnstructuredTopics({ entries, coverage }: {
   const workRatio = coverage.missingSourceRows
     ? coverage.works.value ? `Не менее ${diagnosticRatio(coverage.works)}` : "Не определено"
     : diagnosticRatio(coverage.works);
-  return <section className="card" aria-labelledby="report-unstructured-title">
-    <h2 id="report-unstructured-title">Несопоставленные показатели</h2>
+  return <details className="card">
+    <summary>Несопоставленные показатели · детальная диагностика</summary>
     <dl className="report-topic-stats">
       <div><dt>Работы хотя бы с одним несопоставлением</dt><dd>{workRatio}</dd></div>
       <div><dt>Строки хотя бы с одним несопоставлением</dt><dd>{diagnosticRatio(coverage.rows)}</dd></div>
@@ -970,7 +970,7 @@ function UnstructuredTopics({ entries, coverage }: {
         </details>)}
       </details>)}
     </div>
-  </section>;
+  </details>;
 }
 
 function EvidenceCoverage({ coverage }: { coverage: NonNullable<ReportSnapshot["evidenceCoverage"]> }) {
@@ -1006,10 +1006,20 @@ function RowMatchCoverage({ coverage }: { coverage: NonNullable<ReportSnapshot["
       <td>{row.rows ? percent.format(row.matched / row.rows) : "—"}</td></tr>)}</tbody>
   </table></div>;
 
-  return <section className="card">
-    <h2>Минимальный охват строк</h2>
-    <p>Строка засчитывается один раз, если есть совпадение хотя бы по одному основному показателю.
-      Например, в сравнении банков достаточно определить тип продукта, проблему или причину.</p>
+  const { works, overall } = coverage;
+  return <section className="card" aria-labelledby="report-coverage-title">
+    <h2 id="report-coverage-title">КПЭ охвата</h2>
+    <dl className="report-topic-stats">
+      {works && <>
+        <div><dt>Работы с хотя бы одним попаданием</dt><dd>{diagnosticRatio({ value: works.matched, total: works.total })}</dd></div>
+        <div><dt>Работы без единого попадания</dt><dd>{diagnosticRatio({ value: works.unmatched, total: works.total })}</dd></div>
+      </>}
+      <div><dt>Строки с хотя бы одним попаданием</dt><dd>{diagnosticRatio({ value: overall.matched, total: overall.rows })}</dd></div>
+      <div><dt>Строки без единого попадания</dt><dd>{diagnosticRatio({ value: overall.unmatched, total: overall.rows })}</dd></div>
+    </dl>
+    <p className="muted small">Строка засчитывается при совпадении хотя бы по одному основному показателю.
+      Работа засчитывается при наличии хотя бы одной такой строки. Долю работ считаем от всего запуска,
+      включая работы без проверенных строк.</p>
     {groupTable("Таблица", [coverage.overall, ...coverage.tables])}
     {coverage.byBank.length > 0 && <details>
       <summary>Охват строк по банкам</summary>

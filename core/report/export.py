@@ -160,10 +160,29 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
                       "Доля строк в группе", "Несопоставленные строки"), rankings),
         "Охват показателей": (("Показатель", "Всего строк в группе", "Несопоставленные строки"), coverage),
     }
-    matches = snapshot.get("row_match_coverage") or row_match_coverage(snapshot["table_metrics"])
+    matches = snapshot.get("row_match_coverage") or row_match_coverage(
+        snapshot["table_metrics"], works_total=participation["works"], evidence_links=snapshot.get("evidence_links", ()),
+    )
     if matches:
         method.append("Строка входит в минимальный охват, если она сопоставлена хотя бы по одному основному показателю. "
-                      "Каждая проверенная строка учитывается один раз. Предварительные темы в расчёт не входят.")
+                      "Работа засчитывается, если в ней есть хотя бы одна такая строка. "
+                      "Знаменатели включают все проверенные строки и все работы запуска соответственно. "
+                      "Предварительные темы в расчёт не входят.")
+        indicators = []
+        if works := matches.get("works"):
+            indicators.extend([
+                ("Работы с хотя бы одним попаданием", works["matched"], works["total"]),
+                ("Работы без единого попадания", works["unmatched"], works["total"]),
+            ])
+        rows = matches["overall"]
+        indicators.extend([
+            ("Строки с хотя бы одним попаданием", rows["matched"], rows["rows"]),
+            ("Строки без единого попадания", rows["unmatched"], rows["rows"]),
+        ])
+        sheets["КПЭ охвата"] = (
+            ("Показатель", "Количество", "Знаменатель", "Доля"),
+            [(name, count, total, count / total if total else None) for name, count, total in indicators],
+        )
         groups = [("Все таблицы", matches["overall"]), *[(labels[group], item) for group, item in matches["tables"].items()],
                   *[(labels[bank], item) for bank, item in matches["by_bank"].items()]]
         sheets["Минимальный охват"] = (
@@ -334,7 +353,7 @@ def export_xlsx(snapshot: dict, path: Path | BinaryIO) -> None:
                 sheet.cell(sheet.max_row, 7).number_format = "0.00%"
             if title == "Минимальный охват":
                 sheet.cell(sheet.max_row, 5).number_format = "0.00%"
-            if title == "Несопоставленные показатели":
+            if title in {"КПЭ охвата", "Несопоставленные показатели"}:
                 sheet.cell(sheet.max_row, 4).number_format = "0.00%"
         for cell in sheet[1]:
             cell.font = Font(bold=True, color="FFFFFF")
@@ -380,6 +399,12 @@ def export_docx(snapshot: dict, path: Path | BinaryIO) -> None:
             for cell, value in zip(table.add_row().cells, row, strict=True):
                 cell.text = str(value)
 
+    if "КПЭ охвата" in sheets:
+        headers, rows = sheets["КПЭ охвата"]
+        add_table("КПЭ охвата", headers, [
+            (title, count, total, f"{ratio:.2%}".replace(".", ",") if ratio is not None else "—")
+            for title, count, total, ratio in rows
+        ])
     for title in ("Сводка", "Методика", "Вузы", "Регионы офисов", "Федеральные округа"):
         headers, rows = sheets[title]
         if title == "Методика":

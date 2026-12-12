@@ -15,7 +15,7 @@ export const reportManual: { title: L; text: LL; ordered?: boolean }[] = [
         "If a table is difficult to read, use «Разбор сложных таблиц» and expand «Сложные случаи» under the batch progress. Select up to 20 slide–table candidates, inspect their redacted previews, set one batch budget, and confirm the paid Yandex requests. The batch totals accepted and rejected rows and shows the verified values for each candidate. They feed the next draft or report.",
         "For a quick report, select «Сформировать черновик». The draft uses verified rows and exact aliases for known product types. For a semantic report, approve categories and run classification as described below.",
         "Download Excel or Word from the current report. When a full-run semantic job completes, Analytics opens the newly saved report.",
-        "«Минимальный охват строк» counts each verified row once when at least one primary metric is matched. The diagnostics below the rankings show separate counts for works, rows and row–metric pairs. Administrator downloads include the same five diagnostic counters.",
+        "«КПЭ охвата» counts each verified row once when at least one primary metric is matched, and each work once when it includes such a row. Its work denominator includes the full run. Both downloads include these KPIs. Administrators can expand the detailed diagnostics below the rankings.",
       ],
       ru: [
         "Для автоматического анализа выберите запуск, проверьте общий лимит (по умолчанию 1 000 ₽) и нажмите «Запустить полный цикл». Обработка продолжается после закрытия Report. Откройте вкладку снова, чтобы проверить ход или продолжить остановившийся этап. Система выберет сложные таблицы в пределах бюджета, утвердит проверенные категории и сохранит отчёт.",
@@ -25,7 +25,7 @@ export const reportManual: { title: L; text: LL; ordered?: boolean }[] = [
         "Для сложной таблицы в блоке «Разбор сложных таблиц» раскройте «Сложные случаи» под индикатором прогресса. Выберите до 20 сочетаний слайда и таблицы, проверьте обезличенный текст, задайте общий лимит и подтвердите платные запросы в Yandex. Пакет показывает итог по принятым и отклонённым строкам, а также проверенные значения по каждому кандидату. Они попадут в следующий черновик или отчёт.",
         "Для быстрого отчёта нажмите «Сформировать черновик». Он использует проверенные строки и определяет известные типы продуктов по точным соответствиям. Для анализа по смыслу утвердите категории и запустите классификацию.",
         "Скачайте Excel или Word для текущего отчёта. После завершения классификации всей проверки Analytics откроет новый отчёт.",
-        "«Минимальный охват строк» учитывает каждую проверенную строку один раз, если есть совпадение хотя бы по одному основному показателю. Диагностика под рейтингами показывает отдельные доли работ, строк и пар «строка × показатель». Те же пять диагностических показателей входят в выгрузки администратора.",
+        "«КПЭ охвата» учитывает строку один раз при совпадении хотя бы по одному основному показателю. Работа засчитывается, если в ней есть хотя бы одна такая строка. Доля работ рассчитана от всего запуска. Эти КПЭ есть в обеих выгрузках. Администратор может раскрыть детальную диагностику под рейтингами.",
       ],
     },
   },

@@ -75,10 +75,14 @@ def test_row_match_coverage_counts_each_row_once_on_any_primary_metric():
     ]
     ideas = [IdeaRow("age-only", "work", age_bands=("14–17",)), IdeaRow("idea", "work", mechanisms=("saving",))]
     promotions = [PromotionRow("goal-only", "work", goals=("retain",)), PromotionRow("unmatched", "work")]
-    matches = row_match_coverage(calculate_table_metrics([work], benchmark, ideas, promotions))
+    metrics = calculate_table_metrics([work], benchmark, ideas, promotions)
+    links = [{"row_id": row.row_id, "team_id": 45} for row in [*benchmark, *ideas, *promotions]]
+    matches = row_match_coverage(metrics, works_total=2, evidence_links=links)
     assert matches["overall"] == {"rows": 8, "matched": 5, "unmatched": 3}
     assert matches["tables"]["benchmark"] == {"rows": 4, "matched": 3, "unmatched": 1}
     assert matches["by_bank"]["vtb"] == {"rows": 3, "matched": 2, "unmatched": 1}
+    assert matches["works"] == {"total": 2, "matched": 1, "unmatched": 1}
+    assert "works" not in row_match_coverage(metrics, works_total=2, evidence_links=links[1:])
 
 
 def test_report_metrics_reject_unusable_evidence():

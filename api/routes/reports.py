@@ -197,7 +197,10 @@ async def get_snapshot(snapshot_id: str, user: SessionUser, db: Db, include_row_
     payload = await _snapshot_for_user(db, snapshot_id, admin=user.role == "admin")
     if include_row_coverage and user.role == "admin":
         additions = {
-            "row_match_coverage": row_match_coverage(payload["table_metrics"]),
+            "row_match_coverage": row_match_coverage(
+                payload["table_metrics"], works_total=payload["participation"]["works"],
+                evidence_links=payload.get("evidence_links", ()),
+            ),
             "unresolved_coverage": unresolved_coverage(payload),
         }
         payload = {**payload, **{key: value for key, value in additions.items() if value is not None}}
