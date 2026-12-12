@@ -1,5 +1,7 @@
 # Fedlab Report handoff · 2026-12-03
 
+This handoff records the December 3 implementation and pilot. The [Run 12 handover](REPORT_FINALIZATION_2026-12-13.md) records the current production report, access and release checks.
+
 Start the next session in `/home/vgarshin/yadisk/devopsy/aiedugrading/fedlab`. Read the workspace and Fedlab `AGENTS.md` before making changes. The implementation and validation history is in the [Report plan](../plans/04-advanced-analytics-report-plan_2026-11-26.md). The [operator guide](REPORT.md) and [taxonomy review](REPORT_TAXONOMY_REVIEW_2026-12-03.md) are the quickest references.
 
 ## Working state

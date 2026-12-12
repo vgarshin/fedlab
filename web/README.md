@@ -31,7 +31,7 @@ You never "update the screen" by hand — you change data/state and the screen f
 
 ## Report and Manual
 
-`/reports` is the administrator Report workspace. The bilingual `/manual#report-manual` section follows the existing administrator/viewer switch. Report instructions live in [`src/reportManualData.ts`](src/reportManualData.ts) and are rendered by [`ManualPage.tsx`](src/pages/ManualPage.tsx). Update the English and Russian instructions together when Report labels or semantics change. The repository [Report guide](../docs/REPORT.md) covers the same workflow. The [Report handoff](../docs/REPORT_HANDOFF_2026-12-03.md#ui-and-menu-refactor-handoff) records the current menu, entry points, production baseline, and UI test checklist.
+`/analytics#report` opens Report below grading statistics and selects the latest completed full-cohort report for the active run. `/analytics?run=12#report` selects Run 12. Viewers can read and download aggregate results. Administrators have pipeline controls, evidence and the aligned diagnostic counters. `/reports` redirects to Analytics. The bilingual `/manual#report-manual` uses instructions from [`src/reportManualData.ts`](src/reportManualData.ts). Keep both translations in sync when changing Report terminology or calculations. [Report guide](../docs/REPORT.md) · [Run 12 handover](../docs/REPORT_FINALIZATION_2026-12-13.md)
 
 ## Commands (no Node on the host; everything runs in Docker)
 
