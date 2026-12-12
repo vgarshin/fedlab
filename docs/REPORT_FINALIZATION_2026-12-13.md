@@ -1,6 +1,6 @@
 # Run 12 report finalization
 
-The final report was saved on December 13 at 00:09 Moscow time. Analytics opens snapshot `6b821360a5c82109c7ae5f10e425b7b8` for Run 12. The December 12 snapshot `2074be17039dc2541e6d393b667bbdb3` is retained in storage. [Analytics](https://aigrade.tech/analytics?run=12#report)
+The final report was saved on December 13 at 00:09 Moscow time. Analytics opens snapshot `6b821360a5c82109c7ae5f10e425b7b8` for Run 12. The December 12 snapshot `2074be17039dc2541e6d393b667bbdb3` is retained in storage. [Open the current coverage KPIs](https://aigrade.tech/analytics?run=12#report-coverage)
 
 ## Scope and reconciliation
 
@@ -47,7 +47,7 @@ In the original classification checkpoint, the model abstained on all 342 usable
 
 ## Customer handover
 
-The current [Analytics dashboard](https://aigrade.tech/analytics?run=12#report) opens this snapshot automatically. Both authenticated downloads use the same results. [Excel](https://aigrade.tech/api/reports/snapshots/6b821360a5c82109c7ae5f10e425b7b8/download/xlsx) · [Word](https://aigrade.tech/api/reports/snapshots/6b821360a5c82109c7ae5f10e425b7b8/download/docx)
+The dashboard opens this snapshot automatically. Fresh authenticated downloads are generated from the same snapshot with the current format. Use the **«КПЭ охвата»** sheet in Excel or the heading with the same name near the start of Word to identify the current version. [Dashboard](https://aigrade.tech/analytics?run=12#report-coverage) · [Excel](https://aigrade.tech/api/reports/snapshots/6b821360a5c82109c7ae5f10e425b7b8/download/xlsx) · [Word](https://aigrade.tech/api/reports/snapshots/6b821360a5c82109c7ae5f10e425b7b8/download/docx)
 
 The release recalculated all rankings and mechanism decisions from 7,521 saved classification records. It reconciled all 4,172 unmatched row–metric cases with the stored fields and verified the slides and quotations for the 3,902 cases with suggested topics. The browser check compared all nine charts with the saved metrics under both roles. Each of the four role and format combinations contained the same 249 ranking rows and matching coverage values.
 
@@ -73,3 +73,5 @@ The main report opens with four coverage KPIs. It uses the same saved snapshot a
 | Verified rows with no match | 322 | 3,171 | 10.15% |
 
 Of the 62 works with no match, 61 have no verified rows and one has verified rows with no match. The cohort has 217 works with verified evidence and 216 with at least one match.
+
+Fresh production Excel and Word downloads were checked under both roles after the direct KPI link was released. Each file contains the four coverage KPIs above and the same 249 ranking rows as the current dashboard.

@@ -30,7 +30,7 @@ Deployed at **https://aigrade.tech** (VM `fedlab-01`, T1 Cloud S3 buckets
 
 ## Report analytics
 
-The **Analytics → Аналитический отчёт** section summarises participation, the three case tables and the share of verified rows with at least one match. It opens the latest completed full-cohort report for the selected run and renders Excel and Word from that snapshot. Viewers receive aggregates. Administrators can review source evidence and the diagnostic counters. The five-stage full cycle defaults to a ₽1,000 cap and runs in the dedicated Report worker. See the [Report guide](docs/REPORT.md), the [Run 12 handover](docs/REPORT_FINALIZATION_2026-12-13.md) and **Manual → Report manual** in the app.
+The **Analytics → Аналитический отчёт** section summarises participation, the three case tables and coverage of works and verified rows with at least one match. It opens the latest completed full-cohort report for the selected run. Excel and Word are rendered on download from that snapshot. Viewers receive aggregates. Administrators can review source evidence and the detailed diagnostics. The five-stage full cycle defaults to a ₽1,000 cap and runs in the dedicated Report worker. See the [Report guide](docs/REPORT.md), the [Run 12 handover and download links](docs/REPORT_FINALIZATION_2026-12-13.md) and **Manual → Report manual** in the app.
 
 ## Architecture
 
