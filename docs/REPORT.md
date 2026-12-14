@@ -16,7 +16,7 @@ The full cycle accepts ₽1 to ₽1,500. It allows up to one third for recovery,
 2. Select **«Извлечь таблицы»**. The report worker verifies the source hashes and looks for rows in eligible evaluated PDFs. This step uses deterministic extraction. Unreadable works can count in the participation totals. They contribute no table rows.
 3. For an irregular table, use **«Разбор сложных таблиц»** and expand **«Сложные случаи»** under the batch progress. Select up to 20 slide–table candidates, review their redacted previews, set one budget and confirm the paid Yandex requests. The server checks the total reservation before queueing. The batch panel totals accepted and rejected rows and lets you open the verified values for each candidate. Accepted rows feed the next draft or semantic report. The regular scan has already checked every eligible presentation in the selected cohort, and recovery targets gaps it detected. Resending a saved batch queues unfinished requests without rerunning completed ones. Fedlab checks returned values against the source before they contribute to the report. Each table and slide uses one evidence source, preferring complete cell-derived rows.
 4. Select **«Сформировать черновик»** for a quick snapshot based on verified rows and exact aliases for known product types. Use the semantic workflow below for broader analysis.
-5. Analytics automatically opens the latest completed full-run report. **«КПЭ охвата»** sits directly below **«Аналитический отчёт»**. The download buttons are in **«Готовый отчёт»**. Each download renders the selected snapshot with the current report format. Download a fresh copy for handover if an earlier copy was saved before the coverage KPIs were added. [Direct link to the Run 12 KPIs](https://aigrade.tech/analytics?run=12#report-coverage)
+5. Analytics automatically opens the latest completed full-run report. **«КПЭ охвата»** sits directly below **«Аналитический отчёт»**. The download buttons are in **«Готовый отчёт»**. Each download renders the selected snapshot with the current report format. For handover, download fresh copies and check the snapshot ID in **«Сводка»**. [Direct link to the Run 12 KPIs](https://aigrade.tech/analytics?run=12#report-coverage) · [Run 12 version and downloads](REPORT_FINALIZATION_2026-12-13.md)
 
 ## Participation, universities and regions
 
@@ -50,13 +50,25 @@ For new Table 2 semantic reports, each product row can receive one primary mecha
 |---|---|
 | 1 · Bank comparison | Product types, problems and causes by bank, including problems observed only at a particular bank in the selected evidence |
 | 2 · New VTB products | Product types overall and for the 14–17, 18–22 and 23–25 age bands, plus proposed mechanisms |
-| 3 · Promotions | Participation triggers, benefits, channels and goals |
+| 3 · Promotions | Participation triggers, benefits, channels and goals. In the revised Run 12 report, **«Блогеры»** appears under **«Каналы продвижения»** |
 
 The top-five charts show leading categories. Use **«Показатель»** to open the full ranking for a metric or subgroup. **Доля** is the number of rows carrying a category divided by all rows in the selected group, including unmatched rows. For example, 8 matching rows out of 20 give 40%. Because a row may count under more than one category, the percentages can add up to more than 100%.
 
 Expand **«Проблемы, отмеченные только у одного банка»** for the unranked list and coverage across the five banks. Excel and Word include this list and the full rankings. Exclusivity describes the verified rows in the selected snapshot. Interpret it alongside each bank's row count and unmatched count.
 
-**Несопоставленных** is the number of rows without a category for that particular metric. A row can have a matched product type and an unmatched problem. Missing text, unusable evidence or a gap in the approved taxonomy can leave a row unmatched. Read percentages alongside the denominator and coverage, especially when comparing groups of different sizes or when extraction was partial.
+In Run 12, **«Блогеры»** covers promotion through creators' posts, reviews, integrations or streams, including promotion on public figures' personal channels. One promotion row can count under **«Блогеры»** for a creator integration and **«Соцсети и видеохостинги»** for the platform it uses. A row counts once within each category. [Run 12 results](REPORT_FINALIZATION_2026-12-13.md#december-15-revision)
+
+### Read the coverage sections
+
+| Section | Unit and calculation |
+|---|---|
+| «Охват извлечения» | Counts works for each table. The total without verified rows includes unreadable works, failed scans and other cases such as a missing table, rows outside the verified evidence, or candidates awaiting further review. A work can contribute to one table and have no verified rows in another. |
+| «Охват полей» | Counts field values among the verified rows of each table. A missing value is absent from the extracted evidence. A protected value contains the redaction marker in some or all of its text. The remaining values have available text. |
+| «Охват показателей» | Counts unique verified rows with and without a category for the selected metric. It also shows the sum of category counts. Each row contributes once to the matched count and once to every category it carries. |
+
+**«Без категории»** counts verified rows that received no category for the selected metric. A row can have a debit card category and an empty problem field. Available text may describe a product feature without a customer problem, lack detail, or fall outside the approved categories. Select a metric and open **«Как читать рейтинг»** for the row totals and the sum of category counts.
+
+For Run 12 Table 1 **«Проблемы»**, 477 of 1,956 verified rows have a problem category, and 1,479 have none. Eight matched rows have two categories, so the category counts sum to 485. Among the 1,479 unmatched rows, five have an empty problem field, 30 contain protected text, and 1,444 have available text. The source-field breakdown is stored for this metric and appears in both download formats. [Extraction and ranking figures](REPORT_FINALIZATION_2026-12-13.md#december-15-revision)
 
 ## Review unstructured topics
 

@@ -6,7 +6,9 @@ from openpyxl import load_workbook
 
 from core.db import ReportSemanticJob, ReportTableScan
 from core.manifest import hash_obj
-from core.report.metrics import calculate_table_metrics
+from core.report.export import export_xlsx
+from core.report.metrics import BenchmarkRow, WorkCoverage, calculate_table_metrics
+from core.report.results import viewer_results
 from tests.test_api import H, login, seeded_client
 
 
@@ -23,6 +25,32 @@ def snapshot():
         "table_metrics": calculate_table_metrics([], [], [], []),
     }
     return {**payload, "snapshot_id": hash_obj(payload)}
+
+
+def test_coverage_export_reconciles_works_unique_rows_and_category_assignments():
+    value = snapshot()
+    value["source"].update(classification_mode="semantic", evidence_works=1, evidence_rows=2)
+    value["participation"]["works"] = 4
+    statuses = ("partial", "unreadable", "invalid", "not_reviewed")
+    works = [WorkCoverage(status, status, status, status) for status in statuses]
+    rows = [BenchmarkRow("matched", "partial", problems=("fees", "access")), BenchmarkRow("blank", "partial")]
+    value["table_metrics"] = calculate_table_metrics(works, rows, [], [])
+    value["table_metrics"]["benchmark"]["problems"]["unmatched_source"] = {
+        "missing": 1, "protected": 0, "with_text": 0,
+    }
+    value["taxonomy"]["categories"] = [{"id": key, "name": key} for key in ("fees", "access")]
+    value["evidence_coverage"] = {"deferred_recovery_candidates": 0, "tables": {"benchmark": {
+        "works_total": 4, "works_by_status": dict.fromkeys(statuses, 1) | {"missing": 0, "complete": 0},
+        "rows": 2, "excluded": 0, "fields": {"problem": {"missing": 1, "protected": 0}},
+    }}}
+    for payload in (value, viewer_results(value)):
+        file = io.BytesIO()
+        export_xlsx(payload, file)
+        workbook = load_workbook(file)
+        assert list(workbook["Охват извлечения"].values)[1][1:8] == (4, 1, 3, 1, 1, 1, 2)
+        assert list(workbook["Охват полей"].values)[1][2:] == (2, 1, 0, 1)
+        coverage = {row[0]: row[1:] for row in workbook["Охват показателей"].values}
+        assert coverage["Таблица 1 · Сравнение банков / Проблемы"] == (2, 1, 1, 2, 1, 0, 0)
 
 
 async def test_snapshot_storage_and_role_scoped_exports(tmp_path):

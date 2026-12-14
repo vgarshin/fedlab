@@ -6,7 +6,7 @@
 
 This document describes what the code is designed to store and do; it does not report actual production row counts or bucket usage. `PLAN.md` is useful historical context, but code references below were checked against the implementation.
 
-For the Report workflow developed after this review, see the [Report guide](REPORT.md) and [implementation plan](../plans/04-advanced-analytics-report-plan_2026-11-26.md).
+The Report workflow was developed after this review. Its current operation, production results, and implementation history are documented separately. [Report guide](REPORT.md) · [Run 12 releases](REPORT_FINALIZATION_2026-12-13.md) · [Implementation plan](../plans/04-advanced-analytics-report-plan_2026-11-26.md)
 
 ## 1. Executive summary
 

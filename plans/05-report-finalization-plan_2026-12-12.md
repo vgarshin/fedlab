@@ -1,6 +1,6 @@
 # Fedlab report finalization plan
 
-Released on December 13 at 00:09 Moscow time. The [release record](../docs/REPORT_FINALIZATION_2026-12-13.md) contains the final metrics and acceptance checks.
+The baseline shipped on December 13 at 00:09 Moscow time. The December 15 follow-up added the «Блогеры» category and clarified extraction, field and ranking coverage. The release record contains both versions, acceptance checks and current downloads. [Run 12 releases](../docs/REPORT_FINALIZATION_2026-12-13.md)
 
 ## Target
 

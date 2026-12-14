@@ -2,11 +2,14 @@
 
 from collections import Counter
 from pathlib import Path
+from textwrap import wrap
 from typing import BinaryIO
 
 from docx import Document
+from docx.oxml import OxmlElement
 from docx.shared import Pt
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -25,15 +28,34 @@ _LABELS = {
     "increase_frequency": "Повышение частоты использования продукта",
 }
 
+_UNMATCHED = (
+    "Строки без категории уже включены в проверенные строки таблицы. Для выбранного показателя "
+    "ни одна утверждённая категория не была присвоена. Причиной может быть пустое или скрытое поле, "
+    "недостаточно конкретная формулировка или отсутствие подходящей категории. "
+    "Например, строка с распознанной дебетовой картой и пустым полем «Проблема» засчитывается по типу продукта."
+)
+_ASSIGNMENTS = (
+    "При наличии нескольких категорий строка учитывается в каждой из них. Сумма по категориям "
+    "показывает число присвоений и может превышать число уникальных строк с категорией. "
+    "Сумма долей по категориям может превышать 100%."
+)
+_EXTRACTION = (
+    "Охват извлечения считается в работах отдельно для каждой таблицы. «Без проверенных строк, всего» "
+    "включает нечитаемые работы, ошибки разбора и прочие случаи. В прочих случаях таблица могла "
+    "отсутствовать, её строки могли не пройти проверку по источнику или остаться на дополнительный разбор. "
+    "Работа со строками в одной таблице может оказаться без строк в другой."
+)
+_FIELDS_COVERAGE = (
+    "Охват полей считается отдельно по каждой колонке среди проверенных строк. «Пустых» показывает строки, "
+    "для которых в отчёте нет извлечённого значения. «Скрытых» показывает строки, где часть текста или всё "
+    "значение заменены меткой защиты данных. Например, строка с пустой «Проблемой» может иметь заполненную «Причину»."
+)
 _METHOD = [
-    "Несопоставленные строки — строки исходной таблицы без однозначного значения для конкретного показателя. "
-    "Значение могло отсутствовать, не подойти ни к одной категории или оказаться неоднозначным. "
-    "Одна строка может иметь категорию для одного показателя и остаться несопоставленной для другого.",
+    _UNMATCHED,
     "Доля категории = число строк с категорией ÷ все строки в соответствующей группе × 100%. "
     "Несопоставленные строки входят в знаменатель. Группа может охватывать всю таблицу, отдельный банк, "
     "возрастной сегмент или другую подгруппу, указанную в показателе.",
-    "Если у строки несколько категорий, в каждой она считается один раз. Поэтому сумма долей "
-    "может превышать 100%. При нулевом знаменателе доля не рассчитывается.",
+    _ASSIGNMENTS,
     "Запись классификации — отдельное решение по виду показателя. Исходная строка может дать несколько "
     "таких записей, а одинаковые формулировки объединяются. Поэтому число несопоставленных записей "
     "классификации нельзя считать числом несопоставленных строк таблицы.",
@@ -132,7 +154,10 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
     for path, metric in _rankings(snapshot["table_metrics"]):
         title = " / ".join(labels.get(part, part) for part in path)
         unresolved = _unresolved_count(metric)
-        coverage.append((title, metric["denominator"], unresolved))
+        unmatched_source = metric.get("unmatched_source", {})
+        coverage.append((title, metric["denominator"], metric["denominator"] - unresolved, unresolved,
+                         sum(row["count"] for row in metric["ranking"]),
+                         *(unmatched_source.get(key) for key in ("missing", "protected", "with_text"))))
         for row in metric["ranking"]:
             share = row["share_pct"]
             rankings.append((title, row["rank"], labels[row["id"]], definitions.get(row["id"], ""), row["count"], metric["denominator"],
@@ -156,10 +181,26 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
         "Федеральные округа": (("Федеральный округ", "Команды", "Работы", "Вузы", "Участники"),
                               [tuple(row[key] for key in ("district", "teams", "works", "universities", "students"))
                                for row in participation["federal_districts"]]),
-        "Рейтинги": (("Показатель", "Место", "Категория", "Определение", "Строк с категорией", "Всего строк в группе",
-                      "Доля строк в группе", "Несопоставленные строки"), rankings),
-        "Охват показателей": (("Показатель", "Всего строк в группе", "Несопоставленные строки"), coverage),
+        "Рейтинги": (("Показатель", "Место", "Категория", "Определение", "Строк в этой категории", "Всего строк в группе",
+                      "Доля строк в группе", "Строк без категории по показателю"), rankings),
+        "Охват показателей": (("Показатель", "Всего строк", "Уникальных строк с категорией",
+                               "Строк без категории", "Сумма по категориям",
+                               "Без категории · поле пустое", "Без категории · поле скрыто",
+                               "Без категории · текст доступен"), coverage),
     }
+    problems = snapshot["table_metrics"]["benchmark"].get("problems")
+    if problems and problems["denominator"]:
+        total, unmatched = problems["denominator"], _unresolved_count(problems)
+        matched = total - unmatched
+        assignments = sum(row["count"] for row in problems["ranking"])
+        method.append(f"Пример по проблемам в Таблице 1. Из {total} строк категория проблемы есть у {matched} "
+                      f"уникальных строк, а у {unmatched} её нет. Сумма по категориям составляет {assignments}. "
+                      "Каждая строка с несколькими категориями входит в эту сумму несколько раз.")
+        if source_counts := problems.get("unmatched_source"):
+            method.append(f"Из {unmatched} строк без категории проблемы у {source_counts['missing']} поле пустое, "
+                          f"у {source_counts['protected']} в поле есть скрытый текст, "
+                          f"у {source_counts['with_text']} текст доступен. "
+                          "Последнее число показывает наличие текста. Достаточность описания для выбора категории оценивается отдельно.")
     matches = snapshot.get("row_match_coverage") or row_match_coverage(
         snapshot["table_metrics"], works_total=participation["works"], evidence_links=snapshot.get("evidence_links", ()),
     )
@@ -192,22 +233,27 @@ def _report_data(snapshot: dict) -> tuple[dict, dict]:
         )
     if evidence := snapshot.get("evidence_coverage"):
         overview.append(("Кандидаты на дополнительный разбор", evidence["deferred_recovery_candidates"]))
+        method.extend((_EXTRACTION, _FIELDS_COVERAGE))
         method.append("Проверенные исключения удалены из знаменателей. Сохранившиеся строки с пустыми и скрытыми "
                       "полями входят в знаменатели. Кандидат на дополнительный разбор — сочетание работы, слайда "
                       "и таблицы. Количество кандидатов не равно числу пропущенных строк.")
         data = evidence["tables"]
         sheets["Охват извлечения"] = (
-            ("Таблица", "Всего работ", "Работ со строками", "Без проверенных строк", "Нечитаемых",
-             "С ошибкой разбора", "Строк в рейтингах", "Исключено строк", "Восстановлено строк"),
+            ("Таблица", "Всего работ", "Работ с проверенными строками", "Без проверенных строк, всего",
+             "Из них нечитаемых", "Из них с ошибкой разбора", "Из них прочие случаи",
+             "Строк в рейтингах", "Исключено строк", "Восстановлено строк"),
             [(labels[group], item["works_total"], item["works_by_status"]["partial"] + item["works_by_status"]["complete"],
+              item["works_total"] - item["works_by_status"]["partial"] - item["works_by_status"]["complete"],
+              item["works_by_status"]["unreadable"], item["works_by_status"]["invalid"],
               item["works_by_status"]["not_reviewed"] + item["works_by_status"]["missing"],
-              item["works_by_status"]["unreadable"], item["works_by_status"]["invalid"], item["rows"], item["excluded"],
+              item["rows"], item["excluded"],
               item.get("restored", 0))
              for group, item in data.items()],
         )
         sheets["Охват полей"] = (
-            ("Таблица", "Исходное поле", "Строк", "Пустых", "Скрытых"),
-            [(labels[group], _FIELDS[field], item["rows"], counts["missing"], counts["protected"])
+            ("Таблица", "Исходное поле", "Проверенных строк", "Пустых", "Скрытых", "С доступным текстом"),
+            [(labels[group], _FIELDS[field], item["rows"], counts["missing"], counts["protected"],
+              item["rows"] - counts["missing"] - counts["protected"])
              for group, item in data.items() for field, counts in item["fields"].items()],
         )
         example_counts, evidence_examples = [], []
@@ -360,6 +406,16 @@ def export_xlsx(snapshot: dict, path: Path | BinaryIO) -> None:
             cell.fill = PatternFill("solid", fgColor="174A76")
             cell.alignment = Alignment(wrap_text=True, vertical="center")
         sheet.row_dimensions[1].height = 30
+        notes = {
+            "Рейтинги": {8: _UNMATCHED},
+            "Охват показателей": {4: _UNMATCHED, 5: _ASSIGNMENTS},
+            "Охват извлечения": {4: _EXTRACTION},
+            "Охват полей": {4: _FIELDS_COVERAGE, 5: _FIELDS_COVERAGE},
+        }
+        for column, note in notes.get(title, {}).items():
+            sheet.cell(1, column).comment = Comment(note, "Fedlab")
+        if title in {"Рейтинги", "Охват показателей", "Охват извлечения", "Охват полей"}:
+            sheet.row_dimensions[1].height = 44
         sheet.freeze_panes = "A2"
         if title != "Методика":
             sheet.auto_filter.ref = sheet.dimensions
@@ -369,7 +425,7 @@ def export_xlsx(snapshot: dict, path: Path | BinaryIO) -> None:
         if title == "Методика":
             for row in sheet.iter_rows(min_row=2, max_col=1):
                 row[0].alignment = Alignment(wrap_text=True, vertical="top")
-                sheet.row_dimensions[row[0].row].height = 55
+                sheet.row_dimensions[row[0].row].height = 15 * (1 + len(wrap(row[0].value, 68)))
         if title in {"Неструктурированные темы", "Рейтинги", "Механики новых продуктов", "Примеры механик",
                      "Основания по механикам", "Примеры категорий", "Исключённые строки"}:
             for row in sheet.iter_rows(min_row=2):
@@ -393,11 +449,14 @@ def export_docx(snapshot: dict, path: Path | BinaryIO) -> None:
         doc.add_heading(title, 1)
         table = doc.add_table(rows=1, cols=len(headers))
         table.style = "Light Shading Accent 1"
+        header_properties = table.rows[0]._tr.get_or_add_trPr()
+        header_properties.append(OxmlElement("w:cantSplit"))
+        header_properties.append(OxmlElement("w:tblHeader"))
         for cell, value in zip(table.rows[0].cells, headers, strict=True):
             cell.text = value
         for row in rows:
             for cell, value in zip(table.add_row().cells, row, strict=True):
-                cell.text = str(value)
+                cell.text = str(value) if value is not None else "—"
 
     if "КПЭ охвата" in sheets:
         headers, rows = sheets["КПЭ охвата"]
@@ -430,15 +489,28 @@ def export_docx(snapshot: dict, path: Path | BinaryIO) -> None:
         ("Типы продуктов в сравнении банков", tables["benchmark"]["product_types"]),
         ("Механики новых продуктов", tables["ideas"]["mechanisms"]),
         ("Выгоды акций", tables["promotions"]["benefits"]),
+        ("Каналы продвижения", tables["promotions"].get("channels")),
     ):
+        if metric is None:
+            continue
         rows = [
             (labels[row["id"]], row["count"], metric["denominator"],
              f'{row["share_pct"]:.2f}'.replace(".", ",") + " %" if row["share_pct"] is not None else "—")
             for row in metric["ranking"][:5]
         ]
         add_table(title, ("Категория", "Строк с категорией", "Всего строк", "Доля"), rows)
-        doc.add_paragraph(f'Несопоставленные строки по показателю: {_unresolved_count(metric)}.')
-    for title in ("Охват извлечения", "Охват полей", "Охват показателей", "Проблемы одного банка",
+        doc.add_paragraph(f'Без категории по показателю осталось {_unresolved_count(metric)} строк.')
+    if "Охват извлечения" in sheets:
+        headers, rows = sheets["Охват извлечения"]
+        add_table("Охват извлечения", headers[:7], [(row[0].partition(" · ")[0], *row[1:7]) for row in rows])
+        add_table("Строки по итогам проверки", (headers[0], *headers[7:]),
+                  [(row[0], *row[7:]) for row in rows])
+    headers, rows = sheets["Охват показателей"]
+    add_table("Охват показателей", headers[:5], [row[:5] for row in rows])
+    detailed = [(row[0], *row[5:]) for row in rows if row[5] is not None]
+    if detailed:
+        add_table("Поля строк без категории", (headers[0], "Поле пустое", "Поле скрыто", "Текст доступен"), detailed)
+    for title in ("Охват полей", "Проблемы одного банка",
                   "Механики новых продуктов", "Охват примеров", "Примеры категорий", "Примеры механик",
                   "Основания по механикам"):
         if title in sheets:

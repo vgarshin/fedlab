@@ -10,6 +10,7 @@ def _metrics(node: dict[str, Any]) -> dict[str, Any]:
         return {
             "denominator": node["denominator"],
             "unresolved_count": len(node["unresolved_row_ids"]),
+            **({"unmatched_source": node["unmatched_source"]} if "unmatched_source" in node else {}),
             "ranking": [{key: row[key] for key in (
                 "id", "rank", "count", "share_pct", "work_count", "mechanisms", "example_count", "available_examples",
             ) if key in row} for row in node["ranking"]],

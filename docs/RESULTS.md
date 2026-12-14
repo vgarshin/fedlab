@@ -34,4 +34,14 @@ The layout intentionally repeats the spring (`cosmos`) result bucket, with the r
 
 ## Report analytics downloads
 
-**Analytics → Аналитический отчёт → Готовый отчёт** provides Russian Excel and Word downloads for the latest completed full-cohort report for the selected run. Both files are rendered on download from the same snapshot and include **«КПЭ охвата»**, participation and the full rankings. An administrator also receives the detailed diagnostic counters and source evidence. The viewer files provide aggregate results. For handover, download fresh copies after a report format update. [Report guide](REPORT.md) · [Run 12 handover and download links](REPORT_FINALIZATION_2026-12-13.md)
+**Analytics → Аналитический отчёт → Готовый отчёт** provides Russian Excel and Word downloads for the selected run. Both formats render the selected snapshot and include participation, coverage and full rankings. The **«Сводка»** section identifies the snapshot. The viewer files contain aggregate results, and administrator files add diagnostic counters and source examples.
+
+| Section | What it counts |
+|---|---|
+| «КПЭ охвата» | Works and verified rows with at least one primary metric match across the report |
+| «Охват извлечения» | Works for each table, including the total without verified rows and its breakdown into unreadable works, scan errors and other cases |
+| «Охват полей» | Verified rows with missing, protected or available text in each source field |
+| «Охват показателей» | Verified rows with and without a category for each metric, plus the sum of counts across its categories |
+| «Рейтинги» in Excel and «Полные рейтинги» in Word | Counts and shares for each category, including «Блогеры» under Run 12 promotion channels |
+
+Both formats include **«Методика»** with a worked example. Selected Excel column headers also carry notes. Word places the extraction row totals under **«Строки по итогам проверки»** and the saved source-field breakdown for unmatched rows under **«Поля строк без категории»**. To get the latest format for a report or archive, download a fresh copy. [Report guide](REPORT.md) · [Run 12 metrics and downloads](REPORT_FINALIZATION_2026-12-13.md)

@@ -8,7 +8,7 @@ Add a **Report** navigation item and a Runs-style workflow for analysing the You
 
 Report reads existing submissions and compatible extraction artifacts. The grading pipeline, pre-check rules, scores, settings, costs, Moodle exports, and current Analytics page retain their existing behavior.
 
-Current operator documentation is in the [Report guide](../docs/REPORT.md) and the administrator version of **Manual → Report manual**.
+The [Report guide](../docs/REPORT.md) and **Manual → Report manual** describe the current workflow. The [Run 12 releases](../docs/REPORT_FINALIZATION_2026-12-13.md) record the full-cohort handover and the December 15 revision of the promotion channels and coverage tables.
 
 ## Requirements and existing entry points
 

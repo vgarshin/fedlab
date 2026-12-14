@@ -975,23 +975,30 @@ function UnstructuredTopics({ entries, coverage }: {
 
 function EvidenceCoverage({ coverage }: { coverage: NonNullable<ReportSnapshot["evidenceCoverage"]> }) {
   return <section className="card">
-    <h2>Охват исходных таблиц</h2>
+    <h2>Охват извлечения</h2>
+    <p className="muted small">Здесь считаются работы отдельно для каждой таблицы. В итог «Без проверенных строк»
+      входят нечитаемые работы, ошибки разбора и прочие случаи. В прочих случаях таблица могла отсутствовать, её строки
+      могли не пройти проверку по источнику или остаться на дополнительный разбор.</p>
     <div className="tscroll"><table>
-      <thead><tr><th>Таблица</th><th>Всего работ</th><th>Работ со строками</th><th>Без проверенных строк</th>
-        <th>Нечитаемых</th><th>С ошибкой разбора</th><th>Строк в рейтингах</th><th>Исключено</th><th>Восстановлено</th></tr></thead>
+      <thead><tr><th>Таблица</th><th>Всего работ</th><th>Работ с проверенными строками</th><th>Без проверенных строк, всего</th>
+        <th>Из них нечитаемых</th><th>Из них с ошибкой разбора</th><th>Из них прочие случаи</th>
+        <th>Строк в рейтингах</th><th>Исключено строк</th><th>Восстановлено строк</th></tr></thead>
       <tbody>{coverage.tables.map(table => <tr key={table.key}><th scope="row">{table.name}</th>
         <td>{table.total}</td><td>{table.withRows}</td><td>{table.withoutRows}</td>
-        <td>{table.unreadable}</td><td>{table.invalid}</td><td>{table.rows}</td><td>{table.excluded}</td><td>{table.restored}</td></tr>)}</tbody>
+        <td>{table.unreadable}</td><td>{table.invalid}</td><td>{table.otherWithoutRows}</td>
+        <td>{table.rows}</td><td>{table.excluded}</td><td>{table.restored}</td></tr>)}</tbody>
     </table></div>
-    <p>Кандидатов на дополнительный разбор: {coverage.deferred} (сочетания работы, слайда и таблицы).</p>
+    <p>На дополнительный разбор отложено {number.format(coverage.deferred)} сочетаний работы, слайда и таблицы.</p>
     <details>
-      <summary>Пустые и скрытые исходные поля</summary>
-      <p className="muted small">Строки с такими полями входят в знаменатели рейтингов.</p>
+      <summary>Охват полей</summary>
+      <p className="muted small">Здесь считаются поля внутри проверенных строк. «Пустых» показывает строки
+        без извлечённого значения. «Скрытых» показывает строки, где часть текста или всё значение заменены меткой защиты данных.
+        Строка с пустой «Проблемой» может иметь заполненную «Причину» и входит в знаменатели обоих рейтингов.</p>
       <div className="tscroll"><table>
-        <thead><tr><th>Таблица</th><th>Исходное поле</th><th>Строк</th><th>Пустых</th><th>Скрытых</th></tr></thead>
+        <thead><tr><th>Таблица</th><th>Исходное поле</th><th>Проверенных строк</th><th>Пустых</th><th>Скрытых</th><th>С доступным текстом</th></tr></thead>
         <tbody>{coverage.tables.flatMap(table => table.fields.map(field => <tr key={`${table.key}/${field.field}`}>
           <td>{table.name}</td><th scope="row">{field.name}</th><td>{table.rows}</td>
-          <td>{field.missing}</td><td>{field.protected}</td></tr>))}</tbody>
+          <td>{field.missing}</td><td>{field.protected}</td><td>{table.rows - field.missing - field.protected}</td></tr>))}</tbody>
       </table></div>
     </details>
   </section>;
@@ -1129,7 +1136,7 @@ export default function ReportPage({ admin, runId, live, reports, layoutLoading 
             return path[0] === section.id && path.length === 2;
           }).map(item => <ReportBars key={item.path} title={`Топ‑5 · ${item.title.split(" / ")[1]}`}
             rows={item.rows.filter(row => row.count > 0).slice(0, 5)} max={item.denominator}
-            detail={`Строк в группе: ${item.denominator} · Несопоставленных: ${item.unresolved}`} />)}
+            detail={`В группе ${number.format(item.denominator)} строк · Без категории ${number.format(item.unresolved)}`} />)}
           </div>
         </section>)}
         {snapshot.bankExclusivity.length > 0 && <details>
@@ -1150,8 +1157,19 @@ export default function ReportPage({ admin, runId, live, reports, layoutLoading 
           </select>
         </div>
         {metric && <>
-          <p>Всего строк в группе: {metric.denominator} · Без совпадения по этому показателю: {metric.unresolved}</p>
-          <p className="muted small">Доля — число строк с категорией среди всех строк группы, включая несопоставленные. При нескольких категориях на строку сумма долей может превышать 100%.</p>
+          <p>Всего строк {number.format(metric.denominator)} · С категорией {number.format(metric.denominator - metric.unresolved)}
+            {" · "}Без категории {number.format(metric.unresolved)}</p>
+          {metric.unmatchedSource && <p className="muted small">Среди строк без категории поле пустое у {number.format(metric.unmatchedSource.missing)},
+            {" "}содержит скрытый текст у {number.format(metric.unmatchedSource.protected)},
+            {" "}а текст доступен у {number.format(metric.unmatchedSource.withText)}.</p>}
+          <details>
+            <summary>Как читать рейтинг</summary>
+            <p className="muted small">Строка без категории уже входит в группу. Пустое или скрытое поле, недостаточно
+              конкретная формулировка или отсутствие подходящей категории могут оставить строку без категории по этому показателю.
+              Например, строка с распознанной дебетовой картой и пустым полем «Проблема» засчитывается по типу продукта.</p>
+            <p className="muted small">Сумма по категориям для этого показателя составляет {number.format(metric.rows.reduce((total, row) => total + row.count, 0))}.
+              Строка с несколькими категориями входит в эту сумму несколько раз. Доля категории рассчитана от всех строк группы.</p>
+          </details>
           <div className="tscroll"><table>
             <thead><tr><th scope="col">Место</th><th scope="col">Категория</th><th scope="col">Определение</th>
               {showMechanisms && <><th scope="col">Механики</th><th scope="col">Работы</th></>}

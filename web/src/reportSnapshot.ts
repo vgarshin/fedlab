@@ -32,7 +32,10 @@ type Rank = {
   id: string; name: string; rank: number; count: number; share: number | null; definition: string;
   workCount?: number; mechanisms: string[]; exampleCount?: number; availableExamples?: number; examples: Example[];
 };
-type Metric = { path: string; title: string; denominator: number; unresolved: number; rows: Rank[] };
+type Metric = {
+  path: string; title: string; denominator: number; unresolved: number; rows: Rank[];
+  unmatchedSource?: { missing: number; protected: number; withText: number };
+};
 type RowCoverage = { key: string; name: string; rows: number; matched: number; unmatched: number };
 type Diagnostic = {
   group: string;
@@ -131,7 +134,13 @@ export function parseReportSnapshot(value: unknown) {
           }),
         };
       });
-      metrics.push({ path: path.join("/"), title: path.map(title).join(" / "), denominator, unresolved, rows });
+      const source = node.unmatched_source === undefined ? undefined : object(node.unmatched_source);
+      const unmatchedSource = source && {
+        missing: count(source.missing), protected: count(source.protected), withText: count(source.with_text),
+      };
+      if (unmatchedSource && unmatchedSource.missing + unmatchedSource.protected + unmatchedSource.withText !== unresolved)
+        throw new Error();
+      metrics.push({ path: path.join("/"), title: path.map(title).join(" / "), denominator, unresolved, rows, unmatchedSource });
       return;
     }
     for (const [key, item] of Object.entries(node)) {
@@ -185,11 +194,13 @@ export function parseReportSnapshot(value: unknown) {
     tables: Object.entries(object(evidence.tables)).map(([key, value]) => {
       const table = object(value);
       const statuses = object(table.works_by_status);
+      const total = count(table.works_total);
+      const withRows = count(statuses.complete) + count(statuses.partial);
       return {
         key, name: title(key), rows: count(table.rows), excluded: count(table.excluded),
         restored: table.restored === undefined ? 0 : count(table.restored),
-        total: count(table.works_total), withRows: count(statuses.complete) + count(statuses.partial),
-        withoutRows: count(statuses.not_reviewed) + count(statuses.missing),
+        total, withRows, withoutRows: total - withRows,
+        otherWithoutRows: count(statuses.not_reviewed) + count(statuses.missing),
         unreadable: count(statuses.unreadable), invalid: count(statuses.invalid),
         fields: Object.entries(object(table.fields)).map(([field, value]) => {
           const counts = object(value);

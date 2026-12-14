@@ -2,6 +2,8 @@
 
 Review of the saved 12-work pilot, snapshot `6eacd6fb73fbc160f8e7def417ccb6fa`. The report analysed 112 verified source rows and used 24 categories proposed from a small sample. It recorded 175 unmatched classification records out of 265 (66.0%). The breakdown below counts unmatched source row–metric pairs. Multiple metrics can refer to the same row.
 
+The December 15 full-cohort revision added the «Блогеры» promotion channel from a review of the saved Table 3 evidence. Its definitions, counts and downloads appear in the release record. [Run 12 releases](REPORT_FINALIZATION_2026-12-13.md#december-15-revision)
+
 ## Coverage by metric
 
 | Report section and metric | Rows | Unmatched | Share |
